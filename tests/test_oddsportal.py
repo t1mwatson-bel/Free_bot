@@ -49,3 +49,37 @@ def test_numeric_patterns_parse_odds_and_drop_percentages():
     assert DROP.search("−37,5%") is not None
     assert float(DROP.search("−37,5%").group(1).replace(",", ".")) == 37.5
     assert NUMBER.findall("odds 4.25 / 3,10") == ["4.25", "3,10"]
+
+
+
+def test_parse_oddsportal_rsc_event_row_for_p1_and_p2():
+    from app.oddsportal import parse_rsc_page
+
+    payload = r'''
+    ["$","div","0-0",{"children":[
+      ["$","a",null,{"href":"/football/h2h/home-abc/away-def/#event:1X2;2",
+        "children":[{"homeParticipant":"Home FC","awayParticipant":"Away FC",
+        "date":"datet t1796156100-5-1-0-0"}]}],
+      ["$","li","1",{"children":[
+        ["$","div",null,{"children":"-58%"}],
+        ["$","span",null,{"children":"33.39"}],
+        ["$","span",null,{"children":"13.94"}]
+      ]}],
+      ["$","li","2",{"children":[
+        ["$","div",null,{"children":"-44%"}],
+        ["$","span",null,{"children":"7.81"}],
+        ["$","span",null,{"children":"4.37"}]
+      ]}],
+      ["$","li","bookies",{"children":"bookmakers"}]
+    ]}]
+    '''
+    candidates = parse_rsc_page(payload, "https://www.oddsportal.com/dropping-odds/")
+    assert [candidate.selection for candidate in candidates] == ["P1", "P2"]
+    assert candidates[0].home_team == "Home FC"
+    assert candidates[0].away_team == "Away FC"
+    assert candidates[0].previous_odds == 33.39
+    assert candidates[0].current_odds == 13.94
+    assert candidates[0].drop_percent == -58
+    assert candidates[1].previous_odds == 7.81
+    assert candidates[1].current_odds == 4.37
+    assert candidates[1].drop_percent == -44
