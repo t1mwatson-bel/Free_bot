@@ -7,15 +7,21 @@ MOSCOW = ZoneInfo("Europe/Moscow")
 UNIX_KICKOFF = re.compile(r"(?:^|[^0-9])t(\d{10})(?:[^0-9]|$)")
 
 
-def kickoff_moscow_date(kickoff_text):
-    """Extract the Unix kickoff timestamp embedded in OddsPortal's date field."""
+def kickoff_moscow_datetime(kickoff_text):
+    """Parse OddsPortal's embedded Unix kickoff timestamp in Moscow time."""
     match = UNIX_KICKOFF.search(str(kickoff_text or ""))
     if not match:
         return None
     try:
-        return datetime.fromtimestamp(int(match.group(1)), MOSCOW).date()
+        return datetime.fromtimestamp(int(match.group(1)), MOSCOW)
     except (OverflowError, OSError, ValueError):
         return None
+
+
+def kickoff_moscow_date(kickoff_text):
+    """Extract the Unix kickoff timestamp embedded in OddsPortal's date field."""
+    kickoff = kickoff_moscow_datetime(kickoff_text)
+    return kickoff.date() if kickoff else None
 
 
 def next_daily_run(now=None):
