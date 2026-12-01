@@ -1,4 +1,4 @@
-"""Browser-rendered OddsPortal reader; no undocumented API assumed."""
+""""Browser-rendered OddsPortal reader; no undocumented API assumed."""
 import hashlib
 import re
 from urllib.parse import urljoin
@@ -8,11 +8,11 @@ from .models import DropCandidate
 from .filters import keep_candidate
 
 BASE = "https://www.oddsportal.com"
-NUM = re.compile(r"^\\s*(\\d+(?:[.,]\\d+)?)\\s*$")
-DROP = re.compile(r"[-−]\\s*(\\d+(?:[.,]\\d+)?)\\s*%")
+NUM = re.compile(r"^\s*(\d+(?:[.,]\d+)?)\s*$")
+DROP = re.compile(r"[-−]\s*(\d+(?:[.,]\d+)?)\s*%")
 
 def number(value):
-    m = NUM.match((value or "").replace("\\xa0", " "))
+    m = NUM.match((value or "").replace("\xa0", " "))
     return float(m.group(1).replace(",", ".")) if m else None
 
 def parse_page(html: str):
@@ -51,9 +51,9 @@ def parse_page(html: str):
             if len(odds) < 2 or odds[0] <= odds[-1]:
                 continue
             url = urljoin(BASE, href)
-            key = hashlib.sha256(url.split("#",1)[0].encode()).hexdigest()
-            c = DropCandidate(key,home,away,league,cells[0].get_text(" ",strip=True),
-                              selection,odds[0],odds[-1],drop_pct,url)
+            key = hashlib.sha256(url.split("#", 1)[0].encode()).hexdigest()
+            c = DropCandidate(key, home, away, league, cells[0].get_text(" ", strip=True),
+                              selection, odds[0], odds[-1], drop_pct, url)
             if keep_candidate(c):
                 result.append(c)
     return result
