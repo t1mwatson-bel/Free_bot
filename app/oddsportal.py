@@ -172,7 +172,7 @@ def _challenge_marker(html):
 
     soup = BeautifulSoup(html or "", "html.parser")
     title = soup.title.get_text(" ", strip=True).lower() if soup.title else ""
-    if "access denied" in title or "captcha" in title:
+    if "access denied" in title:
         return title[:100]
     for heading in soup.select("h1, h2"):
         heading_text = heading.get_text(" ", strip=True).lower()
