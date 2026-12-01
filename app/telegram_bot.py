@@ -1,5 +1,6 @@
 """Telegram Bot API client implemented directly with requests."""
 import logging
+from html import escape
 import threading
 from datetime import datetime, timezone
 from typing import Optional
@@ -23,7 +24,7 @@ def format_signal_card(signal: dict) -> str:
     footer = "⏳ Ожидается подтверждение результата"
     if status == "successful":
         header = "🟢 <b>GOAL ACHIEVED</b>"
-        footer = f"🏁 Итоговый счёт: <b>{signal.get('final_score') or '—'}</b>"
+        footer = f"🏁 Итоговый счёт: <b>{escape(str(signal.get('final_score') or '—'))}</b>"
     elif status == "failed":
         header = "🔴 <b>GOAL NOT ACHIEVED</b>"
         footer = f"🏁 Итоговый счёт: <b>{signal.get('final_score') or '—'}</b>"
@@ -32,16 +33,17 @@ def format_signal_card(signal: dict) -> str:
         "⚽ <b>FOOTBALL INTELLIGENCE</b>",
         header,
         "",
-        f"<b>{signal.get('home_team', '')}</b> — <b>{signal.get('away_team', '')}</b>",
+        f"<b>{escape(str(signal.get('home_team', '')))}</b> — "
+        f"<b>{escape(str(signal.get('away_team', '')))}</b>",
     ]
     if signal.get("league"):
-        lines.append(f"🏆 {signal['league']}")
+        lines.append(f"🏆 {escape(str(signal['league']))}")
     if signal.get("kickoff_text"):
-        lines.append(f"🕒 {signal['kickoff_text']}")
+        lines.append(f"🕒 {escape(str(signal['kickoff_text']))}")
     lines.extend(
         [
             "",
-            f"🎯 Целевое событие: <b>{signal.get('target_team', '')} — победа</b>",
+            f"🎯 Целевое событие: <b>{escape(str(signal.get('target_team', '')))} — победа</b>",
             f"📉 Индикатор: <code>{_trend_graph(float(signal.get('previous_odds') or 0), float(signal.get('current_odds') or 0))}</code>",
             "",
             footer,
