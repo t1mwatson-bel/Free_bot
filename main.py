@@ -1,6 +1,6 @@
 import logging
 import threading
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from app.config import (
@@ -53,7 +53,7 @@ def scanner(db: Database, stop_event: threading.Event):
                 if kickoff_moscow_date(candidate.kickoff_text) == target_date
             ]
             excluded = len(candidates) - len(tomorrow_candidates)
-            stamp = datetime.now().astimezone().isoformat(timespec="seconds")
+            stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
             new_signals = 0
 
             for candidate in tomorrow_candidates:
