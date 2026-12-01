@@ -27,7 +27,7 @@ def format_signal_card(signal: dict) -> str:
         footer = f"🏁 Итоговый счёт: <b>{escape(str(signal.get('final_score') or '—'))}</b>"
     elif status == "failed":
         header = "🔴 <b>GOAL NOT ACHIEVED</b>"
-        footer = f"🏁 Итоговый счёт: <b>{signal.get('final_score') or '—'}</b>"
+        footer = f"🏁 Итоговый счёт: <b>{escape(str(signal.get('final_score') or '—'))}</b>"
 
     lines = [
         "⚽ <b>FOOTBALL INTELLIGENCE</b>",
