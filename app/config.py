@@ -3,6 +3,7 @@ from pathlib import Path
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 ADMIN_CHAT_ID = os.getenv("ADMIN_CHAT_ID", "").strip()
+SIGNAL_CHAT_ID = os.getenv("SIGNAL_CHAT_ID", ADMIN_CHAT_ID).strip()
 
 ODDSPORTAL_URL = os.getenv(
     "ODDSPORTAL_URL",
