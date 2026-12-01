@@ -150,6 +150,46 @@ def _full_page_url(url):
     return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
 
 
+
+CHALLENGE_MARKERS = (
+    "verify you are human",
+    "cloudflare ray id",
+    "cf-chl-",
+    "challenge-platform",
+    "just a moment...",
+    "attention required! | cloudflare",
+    "incapsula incident id",
+    "perimeterx",
+)
+
+
+def _challenge_marker(html):
+    """Return a strong challenge signature; generic words are not sufficient."""
+    lowered = (html or "").lower()
+    for marker in CHALLENGE_MARKERS:
+        if marker in lowered:
+            return marker
+
+    soup = BeautifulSoup(html or "", "html.parser")
+    title = soup.title.get_text(" ", strip=True).lower() if soup.title else ""
+    if "access denied" in title or "captcha" in title:
+        return title[:100]
+    for heading in soup.select("h1, h2"):
+        heading_text = heading.get_text(" ", strip=True).lower()
+        if heading_text in ("access denied", "verify you are human"):
+            return heading_text
+    return None
+
+
+def _page_diagnostics(html):
+    """Return short, non-secret page metadata for actionable logs."""
+    soup = BeautifulSoup(html or "", "html.parser")
+    title = soup.title.get_text(" ", strip=True) if soup.title else "(no title)"
+    for node in soup.select("script, style, noscript"):
+        node.decompose()
+    preview = re.sub(r"\\s+", " ", soup.get_text(" ", strip=True))[:240]
+    return title[:120], preview
+
 def fetch_candidates(url):
     """Fetch the public page as HTML; _rsc is an internal Next.js transport parameter."""
     page_url = _full_page_url(url)
@@ -165,17 +205,28 @@ def fetch_candidates(url):
         )
 
     html = response.text
-    lowered = html.lower()
-    if any(marker in lowered for marker in (
-        "captcha", "verify you are human", "access denied", "cloudflare ray id"
-    )):
-        raise RuntimeError("OddsPortal returned an anti-bot/challenge page")
+    title, preview = _page_diagnostics(html)
+    marker = _challenge_marker(html)
+    if marker:
+        logging.error(
+            "OddsPortal challenge signature detected: marker=%r title=%r "
+            "url=%s bytes=%d preview=%r",
+            marker, title, response.url, len(html), preview,
+        )
+        raise RuntimeError(
+            f"OddsPortal returned a challenge page (signature: {marker!r}; "
+            f"title: {title!r}; response bytes: {len(html)})"
+        )
 
+    logging.info(
+        "OddsPortal page received: title=%r url=%s content_type=%r bytes=%d",
+        title, response.url, content_type, len(html),
+    )
     candidates = parse_page(html, response.url)
     if not candidates:
         logging.warning(
-            "OddsPortal page loaded (%d bytes), but no valid P1/P2 rows were parsed. "
-            "The page layout or response may have changed.",
-            len(html),
+            "OddsPortal returned HTML but parser found no valid P1/P2 rows: "
+            "title=%r url=%s bytes=%d preview=%r. This is not classified as a challenge.",
+            title, response.url, len(html), preview,
         )
     return candidates
