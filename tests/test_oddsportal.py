@@ -11,7 +11,7 @@ def test_parse_only_p1_and_p2_from_1x2_rows():
         <td>-25%</td>
         <td><span>4.00</span><span>3.00</span></td>
         <td><span>3.20</span><span>3.10</span></td>
-        <td><span>4.00</span><span>5.00</span></td>
+        <td><span>5.00</span><span>4.00</span></td>
       </tr>
     </table>
     """
