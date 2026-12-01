@@ -1,4 +1,4 @@
-from app.oddsportal import _full_page_url, parse_page
+from app.oddsportal import DROP, NUMBER, _full_page_url, _numbers, parse_page
 
 
 def test_parse_only_p1_and_p2_from_1x2_rows():
@@ -42,3 +42,10 @@ def test_rejects_non_dropping_odds():
 def test_full_page_url_preserves_next_rsc_transport_parameter():
     url = "https://www.oddsportal.com/dropping-odds/3/2/1/overall/?_rsc=abc123&lang=en"
     assert _full_page_url(url) == url
+
+
+def test_numeric_patterns_parse_odds_and_drop_percentages():
+    assert _numbers("4.25 3,10 1.95") == [4.25, 3.1, 1.95]
+    assert DROP.search("−37,5%") is not None
+    assert float(DROP.search("−37,5%").group(1).replace(",", ".")) == 37.5
+    assert NUMBER.findall("odds 4.25 / 3,10") == ["4.25", "3,10"]
