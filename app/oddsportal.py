@@ -46,7 +46,7 @@ def _row_for(link):
 
 
 def _cells(row):
-    cells = row.find_all(["td", "[role=cell]"], recursive=True)
+    cells = row.select("td, [role=cell]")
     if cells:
         return cells
     # Some OddsPortal layouts use div-based rows.
@@ -63,7 +63,7 @@ def parse_page(html, page_url=BASE):
     for row in soup.select("tr"):
         row_text = row.get_text(" ", strip=True)
         classes = " ".join(row.get("class", [])).lower()
-        if "league" in classes or "header" in classes:
+        if "league" in classes or "header" in classes or "dark" in classes:
             league = row_text
             continue
 
