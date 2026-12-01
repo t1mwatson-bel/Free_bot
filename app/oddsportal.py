@@ -220,7 +220,7 @@ def fetch_candidates(url):
         # payload. Log unique football hrefs and data-key contexts rather than
         # only the first "/football/" strings, which are usually menu entries.
         href_values = re.findall(
-            r'"href"\\s*:\\s*"([^"]*?/football/[^"]*)"', html
+            r'"href"\s*:\s*"([^"]*?/football/[^"]*)"', html
         )
         football_hrefs = list(dict.fromkeys(href_values))
         matchish_hrefs = [
