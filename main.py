@@ -1,5 +1,5 @@
-import asyncio
 import logging
+import threading
 from datetime import datetime, timezone
 
 from app.config import BOT_TOKEN, ODDSPORTAL_URL, SCAN_INTERVAL_SECONDS, DATABASE_PATH
@@ -7,34 +7,60 @@ from app.database import Database
 from app.oddsportal import fetch_candidates
 from app.telegram_bot import run_bot
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s",
+)
 
 
-async def scanner():
+def scanner(stop_event: threading.Event):
     db = Database(DATABASE_PATH)
     db.initialize()
-    while True:
+    logging.info("OddsPortal scanner started; interval=%s sec", SCAN_INTERVAL_SECONDS)
+
+    while not stop_event.is_set():
         try:
-            # requests is synchronous; run it in a worker thread so aiogram's
-            # event loop remains responsive on the hosting container.
-            candidates = await asyncio.to_thread(fetch_candidates, ODDSPORTAL_URL)
+            candidates = fetch_candidates(ODDSPORTAL_URL)
             stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
             for candidate in candidates:
                 db.save_snapshot(candidate, stamp)
+
             logging.info(
                 "OddsPortal scan completed: %d allowed P1/P2 candidates",
                 len(candidates),
             )
         except Exception:
-            logging.exception("OddsPortal scan failed; previous database history is preserved")
-        await asyncio.sleep(SCAN_INTERVAL_SECONDS)
+            logging.exception(
+                "OddsPortal scan failed; previous database history is preserved"
+            )
+
+        stop_event.wait(SCAN_INTERVAL_SECONDS)
 
 
-async def main():
+def main():
     if not BOT_TOKEN:
-        raise RuntimeError("BOT_TOKEN is missing; set it in Bothost environment variables")
-    await asyncio.gather(scanner(), run_bot(BOT_TOKEN))
+        raise RuntimeError(
+            "BOT_TOKEN is missing; add it to Bothost environment variables"
+        )
+
+    stop_event = threading.Event()
+    scanner_thread = threading.Thread(
+        target=scanner,
+        args=(stop_event,),
+        name="oddsportal-scanner",
+        daemon=True,
+    )
+    scanner_thread.start()
+
+    try:
+        run_bot(BOT_TOKEN, stop_event)
+    except KeyboardInterrupt:
+        logging.info("Shutdown requested")
+    finally:
+        stop_event.set()
+        scanner_thread.join(timeout=10)
+        logging.info("FOOTBALL INTELLIGENCE stopped")
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    main()
