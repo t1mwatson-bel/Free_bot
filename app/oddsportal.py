@@ -21,6 +21,9 @@ HEADERS = {
     "RSC": "1",
     "Accept-Language": "en-US,en;q=0.9",
     "Referer": BASE + "/",
+    "Sec-Fetch-Dest": "empty",
+    "Sec-Fetch-Mode": "cors",
+    "Sec-Fetch-Site": "same-origin",
 }
 
 NUMBER = re.compile(r"(?<![\w])\d+(?:[.,]\d+)?(?![\w])")
@@ -151,8 +154,29 @@ def _full_page_url(url):
 def fetch_candidates(url):
     """Fetch the OddsPortal Next.js RSC endpoint using its transport header."""
     page_url = _full_page_url(url)
-    response = requests.get(page_url, headers=HEADERS, timeout=TIMEOUT_SECONDS)
-    logging.info("OddsPortal HTTP status: %s", response.status_code)
+    session = requests.Session()
+    session.headers.update(HEADERS)
+
+    # Warm up the site first so the RSC request carries any cookies issued
+    # by the front page. Some deployments reject a cold direct RSC request.
+    try:
+        warmup = session.get(BASE + "/", timeout=TIMEOUT_SECONDS)
+        logging.info(
+            "OddsPortal warm-up: HTTP %s, content-type=%s, cookies=%s",
+            warmup.status_code,
+            warmup.headers.get("Content-Type", "unknown"),
+            len(session.cookies),
+        )
+    except requests.RequestException as exc:
+        logging.warning("OddsPortal warm-up failed: %s", exc)
+
+    response = session.get(page_url, timeout=TIMEOUT_SECONDS)
+    logging.info(
+        "OddsPortal HTTP status: %s; content-type=%s; final-url=%s",
+        response.status_code,
+        response.headers.get("Content-Type", "unknown"),
+        response.url,
+    )
     response.raise_for_status()
 
     content_type = response.headers.get("Content-Type", "").lower()
@@ -171,7 +195,20 @@ def fetch_candidates(url):
     if any(marker in lowered for marker in (
         "captcha", "verify you are human", "access denied", "cloudflare ray id"
     )):
-        raise RuntimeError("OddsPortal returned an anti-bot/challenge page")
+        preview = " ".join(html[:1000].split())
+        logging.error(
+            "OddsPortal challenge details: content-type=%s, bytes=%d, "
+            "server=%s, cf-ray=%s, preview=%s",
+            content_type or "unknown",
+            len(html),
+            response.headers.get("Server", "unknown"),
+            response.headers.get("CF-Ray", "none"),
+            preview,
+        )
+        raise RuntimeError(
+            "OddsPortal anti-bot page received even after cookie warm-up; "
+            "see 'challenge details' immediately above"
+        )
 
     candidates = parse_page(html, response.url)
     if not candidates:
