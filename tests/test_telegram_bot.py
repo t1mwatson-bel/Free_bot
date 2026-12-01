@@ -18,7 +18,7 @@ class TelegramCardTests(unittest.TestCase):
             "drop_percent": -75.0,
         })
         self.assertIn("ACTIVE SIGNAL", card)
-        self.assertIn("Away FC — победа", card)
+        self.assertIn("Away FC забьёт минимум 1 гол", card)
         self.assertNotIn("8.5", card)
         self.assertNotIn("2.1", card)
         self.assertNotIn("75", card)
