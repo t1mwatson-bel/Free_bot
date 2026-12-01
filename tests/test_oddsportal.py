@@ -54,7 +54,7 @@ def test_generic_captcha_word_does_not_classify_page_as_challenge():
 
 
 def test_cloudflare_challenge_signature_is_detected():
-    html = """<html><head><title>Just a moment...</title></head>
+    html = """<html><head><title>Checking browser</title></head>
     <body><div id="cf-chl-widget">Checking your browser</div></body></html>"""
     assert _challenge_marker(html) == "cf-chl-"
 
