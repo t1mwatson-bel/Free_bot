@@ -240,16 +240,37 @@ def fetch_candidates(url):
                     " ".join(html[max(0, pos - 180):pos + 520].split())
                 )
 
+        # Capture the actual event records and odds widgets. The first
+        # generic /football/ hits belong to navigation; these contexts are
+        # anchored to real h2h event URLs and negative percentage values.
+        event_contexts = []
+        for href in matchish_hrefs[:5]:
+            pos = html.find(href)
+            if pos >= 0:
+                event_contexts.append(
+                    " ".join(html[max(0, pos - 500):pos + 1800].split())
+                )
+
+        drop_contexts = []
+        for match in list(DROP.finditer(html))[:12]:
+            pos = match.start()
+            drop_contexts.append(
+                " ".join(html[max(0, pos - 900):pos + 700].split())
+            )
+
         tail = " ".join(html[-2200:].split())
         logging.warning(
             "OddsPortal %s response received (%d bytes), but no valid P1/P2 rows "
             "were parsed. football-hrefs=%d matchish-hrefs=%r "
-            "drop-markers=%d data-samples=%r payload-tail=%r",
+            "drop-markers=%d event-contexts=%r drop-contexts=%r "
+            "data-samples=%r payload-tail=%r",
             "RSC" if is_rsc else "HTML",
             len(html),
             len(football_hrefs),
             matchish_hrefs,
             len(DROP.findall(html)),
+            event_contexts,
+            drop_contexts,
             data_samples[:12],
             tail,
         )
