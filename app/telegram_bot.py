@@ -11,11 +11,19 @@ LONG_POLL_SECONDS = 25
 REQUEST_TIMEOUT_SECONDS = 35
 
 
-def _trend_graph(previous: float, current: float) -> str:
-    # A compact, non-numeric visual indicator; source odds are never displayed.
-    if previous <= 0 or current <= 0 or current >= previous:
-        return "▇▆▅▄▃"
-    return "▇▆▅▄▂"
+def _trend_graph(values) -> str:
+    """Render a compact sparkline from stored snapshots without exposing odds."""
+    levels = "▁▂▃▄▅▆▇█"
+    values = [float(value) for value in (values or []) if value is not None and float(value) > 0]
+    if len(values) < 2:
+        return "▇▆▄▂"
+    low, high = min(values), max(values)
+    if high == low:
+        return "▅" * min(len(values), 8)
+    return "".join(
+        levels[round((value - low) / (high - low) * (len(levels) - 1))]
+        for value in values[-8:]
+    )
 
 
 def format_signal_card(signal: dict) -> str:
@@ -44,7 +52,7 @@ def format_signal_card(signal: dict) -> str:
         [
             "",
             f"🎯 Целевое событие: <b>{escape(str(signal.get('target_team', '')))} — победа</b>",
-            f"📉 Индикатор: <code>{_trend_graph(float(signal.get('previous_odds') or 0), float(signal.get('current_odds') or 0))}</code>",
+            f"📉 Индикатор: <code>{_trend_graph(signal.get('trend_values') or [signal.get('previous_odds'), signal.get('current_odds')])}</code>",
             "",
             footer,
             f"<code>Signal #{signal.get('id', '')}</code>",
@@ -123,6 +131,9 @@ class TelegramBot:
             return
         for signal in self.database.get_unsent_signals():
             try:
+                signal["trend_values"] = self.database.get_trend(
+                    signal["event_key"], signal["selection"]
+                )
                 sent = self.send_message(
                     self.signal_chat_id, format_signal_card(signal)
                 )
@@ -209,6 +220,9 @@ class TelegramBot:
                 return
             if settled.get("telegram_chat_id") and settled.get("telegram_message_id"):
                 try:
+                    settled["trend_values"] = self.database.get_trend(
+                        settled["event_key"], settled["selection"]
+                    )
                     self.edit_message(
                         settled["telegram_chat_id"],
                         settled["telegram_message_id"],
