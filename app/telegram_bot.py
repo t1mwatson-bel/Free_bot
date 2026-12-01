@@ -1,11 +1,10 @@
-"""Telegram Bot API client implemented with requests (no aiogram)."""
+"""Telegram Bot API client implemented directly with requests."""
 import logging
 import threading
 from typing import Optional
 
 import requests
 
-API_BASE = "https://api.telegram.org/bot{token}/{method}"
 LONG_POLL_SECONDS = 25
 REQUEST_TIMEOUT_SECONDS = 35
 
