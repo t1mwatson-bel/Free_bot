@@ -1,70 +1,152 @@
-""""Browser-rendered OddsPortal reader; no undocumented API assumed."""
+"""HTTP-only OddsPortal reader for Bothost (no browser runtime)."""
 import hashlib
+import logging
 import re
 from urllib.parse import urljoin
+
+import requests
 from bs4 import BeautifulSoup
-from playwright.async_api import async_playwright
-from .models import DropCandidate
+
 from .filters import keep_candidate
+from .models import DropCandidate
 
 BASE = "https://www.oddsportal.com"
-NUM = re.compile(r"^\s*(\d+(?:[.,]\d+)?)\s*$")
-DROP = re.compile(r"[-−]\s*(\d+(?:[.,]\d+)?)\s*%")
+TIMEOUT_SECONDS = 30
+HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Referer": BASE + "/",
+}
 
-def number(value):
-    m = NUM.match((value or "").replace("\xa0", " "))
-    return float(m.group(1).replace(",", ".")) if m else None
+NUMBER = re.compile(r"(?<![\\w])\\d+(?:[.,]\\d+)?(?![\\w])")
+DROP = re.compile(r"[-−]\\s*(\\d+(?:[.,]\\d+)?)\\s*%")
 
-def parse_page(html: str):
+
+def _numbers(text):
+    return [
+        float(value.replace(",", "."))
+        for value in NUMBER.findall((text or "").replace("\\xa0", " "))
+    ]
+
+
+def _row_for(link):
+    """Find the nearest plausible event container without relying on one CSS class."""
+    for parent in link.parents:
+        if getattr(parent, "name", None) in ("tr", "article"):
+            return parent
+        if getattr(parent, "name", None) == "div":
+            classes = " ".join(parent.get("class", [])).lower()
+            if any(token in classes for token in ("eventrow", "event-row", "odds-row")):
+                return parent
+    return link.parent
+
+
+def _cells(row):
+    cells = row.find_all(["td", "[role=cell]"], recursive=True)
+    if cells:
+        return cells
+    # Some OddsPortal layouts use div-based rows.
+    return row.find_all("div", recursive=False)
+
+
+def parse_page(html, page_url=BASE):
+    """Parse only football 1X2 rows; extract Home (P1) and Away (P2)."""
     soup = BeautifulSoup(html, "html.parser")
-    result, league = [], ""
+    result = []
+    league = ""
+    seen = set()
+
     for row in soup.select("tr"):
-        classes = " ".join(row.get("class", []))
-        if "dark" in classes:
-            league = " ".join(row.stripped_strings)
+        row_text = row.get_text(" ", strip=True)
+        classes = " ".join(row.get("class", [])).lower()
+        if "league" in classes or "header" in classes:
+            league = row_text
             continue
+
         link = row.select_one('a[href*="/football/"]')
         if not link:
             continue
-        href = link.get("href", "")
-        fragment = href.split("#", 1)[1] if "#" in href else ""
-        if not fragment.upper().startswith("1X2"):
-            continue
-        cells = row.find_all("td", recursive=False)
+        cells = _cells(row)
         if len(cells) < 6:
             continue
-        teams = " ".join(link.stripped_strings)
+
+        teams = link.get_text(" ", strip=True)
         if " - " not in teams:
             continue
-        home, away = (x.strip() for x in teams.split(" - ", 1))
-        dm = DROP.search(cells[2].get_text(" ", strip=True))
-        if not dm:
+        home, away = (part.strip() for part in teams.split(" - ", 1))
+
+        drop_match = DROP.search(cells[2].get_text(" ", strip=True))
+        if not drop_match:
             continue
-        drop_pct = -float(dm.group(1).replace(",", "."))
-        for selection, idx in (("P1", 3), ("P2", 5)):
-            cell = cells[idx]
-            cls = " ".join(cell.get("class", [])).lower()
-            if "hdown" not in cls and "high" not in cls:
+        drop_percent = -float(drop_match.group(1).replace(",", "."))
+
+        href = link.get("href", "")
+        match_url = urljoin(page_url, href)
+        event_key = hashlib.sha256(
+            match_url.split("#", 1)[0].encode("utf-8")
+        ).hexdigest()
+        if event_key in seen:
+            continue
+        seen.add(event_key)
+
+        for selection, index in (("P1", 3), ("P2", 5)):
+            values = _numbers(cells[index].get_text(" ", strip=True))
+            if len(values) < 2:
+                # The odds may be split across nested spans with hidden labels.
+                values = []
+                for node in cells[index].find_all(["span", "div"]):
+                    values.extend(_numbers(node.get_text(" ", strip=True)))
+                values = list(dict.fromkeys(values))
+            if len(values) < 2:
                 continue
-            odds = [number(x.get_text(" ", strip=True)) for x in cell.select("span")]
-            odds = [x for x in odds if x is not None]
-            if len(odds) < 2 or odds[0] <= odds[-1]:
-                continue
-            url = urljoin(BASE, href)
-            key = hashlib.sha256(url.split("#", 1)[0].encode()).hexdigest()
-            c = DropCandidate(key, home, away, league, cells[0].get_text(" ", strip=True),
-                              selection, odds[0], odds[-1], drop_pct, url)
-            if keep_candidate(c):
-                result.append(c)
+
+            previous_odds, current_odds = values[0], values[-1]
+            candidate = DropCandidate(
+                event_key=event_key,
+                home_team=home,
+                away_team=away,
+                league=league,
+                kickoff_text=cells[0].get_text(" ", strip=True),
+                selection=selection,
+                previous_odds=previous_odds,
+                current_odds=current_odds,
+                drop_percent=drop_percent,
+                match_url=match_url,
+            )
+            if keep_candidate(candidate):
+                result.append(candidate)
+
     return result
 
-async def fetch_candidates(url: str, headless: bool = True):
-    async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=headless)
-        page = await browser.new_page(locale="en-US")
-        try:
-            await page.goto(url, wait_until="domcontentloaded", timeout=60000)
-            await page.wait_for_timeout(2500)
-            return parse_page(await page.content())
-        finally:
-            await browser.close()
+
+def fetch_candidates(url):
+    """Fetch the page with plain HTTP; raise on blocks instead of faking an empty scan."""
+    response = requests.get(url, headers=HEADERS, timeout=TIMEOUT_SECONDS)
+    logging.info("OddsPortal HTTP status: %s", response.status_code)
+    response.raise_for_status()
+
+    content_type = response.headers.get("Content-Type", "").lower()
+    if "html" not in content_type and not response.text.lstrip().startswith("<"):
+        raise RuntimeError(
+            f"OddsPortal returned unexpected content type: {content_type or 'unknown'}"
+        )
+
+    html = response.text
+    lowered = html.lower()
+    if any(marker in lowered for marker in (
+        "captcha", "verify you are human", "access denied", "cloudflare ray id"
+    )):
+        raise RuntimeError("OddsPortal returned an anti-bot/challenge page")
+
+    candidates = parse_page(html, response.url)
+    if not candidates:
+        logging.warning(
+            "OddsPortal page loaded (%d bytes), but no valid P1/P2 rows were parsed. "
+            "The page layout or response may have changed.",
+            len(html),
+        )
+    return candidates
