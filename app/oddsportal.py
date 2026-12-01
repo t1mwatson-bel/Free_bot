@@ -2,7 +2,7 @@
 import hashlib
 import logging
 import re
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit, urlunsplit, parse_qsl, urlencode
 
 import requests
 from bs4 import BeautifulSoup
@@ -123,16 +123,26 @@ def parse_page(html, page_url=BASE):
     return result
 
 
+def _full_page_url(url):
+    """Remove Next.js RSC transport marker so the request returns a full HTML page."""
+    parts = urlsplit(url)
+    query = [(key, value) for key, value in parse_qsl(parts.query, keep_blank_values=True)
+             if key != "_rsc"]
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
+
+
 def fetch_candidates(url):
-    """Fetch the page with plain HTTP; raise on blocks instead of faking an empty scan."""
-    response = requests.get(url, headers=HEADERS, timeout=TIMEOUT_SECONDS)
+    """Fetch the public page as HTML; _rsc is an internal Next.js transport parameter."""
+    page_url = _full_page_url(url)
+    response = requests.get(page_url, headers=HEADERS, timeout=TIMEOUT_SECONDS)
     logging.info("OddsPortal HTTP status: %s", response.status_code)
     response.raise_for_status()
 
     content_type = response.headers.get("Content-Type", "").lower()
     if "html" not in content_type and not response.text.lstrip().startswith("<"):
         raise RuntimeError(
-            f"OddsPortal returned unexpected content type: {content_type or 'unknown'}"
+            f"OddsPortal did not return a full HTML page (content type: "
+            f"{content_type or 'unknown'}). The response cannot be parsed as a page."
         )
 
     html = response.text
