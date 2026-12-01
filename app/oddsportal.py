@@ -47,7 +47,6 @@ def _row_for(link):
                 return parent
             if DROP.search(text) and len(NUMBER.findall(text)) >= 5:
                 return parent
-            fallback = parent
     return fallback
 
 
@@ -79,6 +78,16 @@ def parse_page(html, page_url=BASE):
         if "league" in classes or "header" in classes or "dark" in classes:
             league = row_text
             continue
+        for previous in row.find_all_previous("tr"):
+            previous_classes = " ".join(previous.get("class", [])).lower()
+            if (
+                "league" in previous_classes
+                or "header" in previous_classes
+                or "dark" in previous_classes
+                or previous.select_one("[colspan]")
+            ):
+                league = previous.get_text(" ", strip=True)
+                break
 
         cells = _cells(row)
         if len(cells) < 6:
