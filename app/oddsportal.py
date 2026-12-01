@@ -2,7 +2,7 @@
 import hashlib
 import logging
 import re
-from urllib.parse import urljoin, urlsplit, urlunsplit, parse_qsl, urlencode
+from urllib.parse import urljoin
 
 import requests
 from bs4 import BeautifulSoup
@@ -26,14 +26,14 @@ HEADERS = {
     "Sec-Fetch-Site": "same-origin",
 }
 
-NUMBER = re.compile(r"(?<![\w])\d+(?:[.,]\d+)?(?![\w])")
-DROP = re.compile(r"[-−]\s*(\d+(?:[.,]\d+)?)\s*%")
+NUMBER = re.compile(r"(?<![\\w])\\d+(?:[.,]\\d+)?(?![\\w])")
+DROP = re.compile(r"[-−]\\s*(\\d+(?:[.,]\\d+)?)\\s*%")
 
 
 def _numbers(text):
     return [
         float(value.replace(",", "."))
-        for value in NUMBER.findall((text or "").replace("\xa0", " "))
+        for value in NUMBER.findall((text or "").replace("\\xa0", " "))
     ]
 
 
@@ -58,7 +58,6 @@ def _cells(row):
     cells = row.select("td, [role=cell]")
     if cells:
         return cells
-    # Some OddsPortal layouts use div-based rows and CSS grid cells.
     direct = row.find_all(["div", "span"], recursive=False)
     if len(direct) >= 6:
         return direct
@@ -119,7 +118,6 @@ def parse_page(html, page_url=BASE):
         for selection, index in (("P1", 3), ("P2", 5)):
             values = _numbers(cells[index].get_text(" ", strip=True))
             if len(values) < 2:
-                # The odds may be split across nested spans with hidden labels.
                 values = []
                 for node in cells[index].find_all(["span", "div"]):
                     values.extend(_numbers(node.get_text(" ", strip=True)))
@@ -157,8 +155,6 @@ def fetch_candidates(url):
     session = requests.Session()
     session.headers.update(HEADERS)
 
-    # Warm up the site first so the RSC request carries any cookies issued
-    # by the front page. Some deployments reject a cold direct RSC request.
     try:
         warmup = session.get(BASE + "/", timeout=TIMEOUT_SECONDS)
         logging.info(
@@ -189,12 +185,20 @@ def fetch_candidates(url):
             f"(content type: {content_type or 'unknown'}; preview: {preview!r})"
         )
 
-    # RSC Flight payloads may contain server-rendered HTML fragments.
     html = response.text
     lowered = html.lower()
-    if any(marker in lowered for marker in (
-        "captcha", "verify you are human", "access denied", "cloudflare ray id"
-    )):
+
+    # Challenge words can legitimately occur inside Next.js Flight/RSC data
+    # (for example in serialized page modules or content). Only inspect an
+    # HTML document for these markers; a valid text/x-component response is
+    # not a challenge merely because one marker string appears somewhere.
+    challenge_markers = (
+        "captcha",
+        "verify you are human",
+        "access denied",
+        "cloudflare ray id",
+    )
+    if is_html and any(marker in lowered for marker in challenge_markers):
         preview = " ".join(html[:1000].split())
         logging.error(
             "OddsPortal challenge details: content-type=%s, bytes=%d, "
@@ -206,18 +210,22 @@ def fetch_candidates(url):
             preview,
         )
         raise RuntimeError(
-            "OddsPortal anti-bot page received even after cookie warm-up; "
+            "OddsPortal anti-bot HTML page received even after cookie warm-up; "
             "see 'challenge details' immediately above"
         )
 
     candidates = parse_page(html, response.url)
     if not candidates:
-        preview = html[:500].replace("\\n", " ")
+        preview = " ".join(html[:500].split())
+        football_links = html.count("/football/")
+        drop_markers = len(DROP.findall(html))
         logging.warning(
             "OddsPortal %s response received (%d bytes), but no valid P1/P2 rows "
-            "were parsed. Response preview: %s",
+            "were parsed. football-links=%d drop-markers=%d preview=%s",
             "RSC" if is_rsc else "HTML",
             len(html),
+            football_links,
+            drop_markers,
             preview,
         )
     return candidates
