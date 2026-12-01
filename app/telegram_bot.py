@@ -47,11 +47,17 @@ def format_signal_card(signal: dict) -> str:
     if signal.get("league"):
         lines.append(f"🏆 {escape(str(signal['league']))}")
     if signal.get("kickoff_text"):
-        lines.append(f"🕒 {escape(str(signal['kickoff_text']))}")
+        from .scheduling import kickoff_moscow_datetime
+        kickoff = kickoff_moscow_datetime(signal["kickoff_text"])
+        kickoff_label = (
+            kickoff.strftime("%d.%m.%Y %H:%M МСК")
+            if kickoff else str(signal["kickoff_text"])
+        )
+        lines.append(f"🕒 {escape(kickoff_label)}")
     lines.extend(
         [
             "",
-            f"🎯 Целевое событие: <b>{escape(str(signal.get('target_team', '')))} — победа</b>",
+            f"🎯 Прогноз: <b>{escape(str(signal.get('target_team', '')))} забьёт минимум 1 гол</b>",
             f"📉 Индикатор: <code>{_trend_graph(signal.get('trend_values') or [signal.get('previous_odds'), signal.get('current_odds')])}</code>",
             "",
             footer,
@@ -186,7 +192,7 @@ class TelegramBot:
                 "Система подключена. Мониторинг футбольного рынка 1X2.\n\n"
                 "Команды:\n"
                 "/stats — статистика сигналов\n"
-                "/result ID success|failed СЧЁТ — внести результат (администратор)",
+                "/result ID success|failed СЧЁТ — отметить, забила ли целевая команда (администратор)",
             )
             return
 
