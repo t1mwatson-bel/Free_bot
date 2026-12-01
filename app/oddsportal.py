@@ -34,23 +34,35 @@ def _numbers(text):
 
 
 def _row_for(link):
-    """Find the nearest plausible event container without relying on one CSS class."""
+    """Locate a compact event row in table- or div-based page layouts."""
+    fallback = link.parent
     for parent in link.parents:
-        if getattr(parent, "name", None) in ("tr", "article"):
+        name = getattr(parent, "name", None)
+        if name in ("tr", "article", "li"):
             return parent
-        if getattr(parent, "name", None) == "div":
+        if name == "div":
             classes = " ".join(parent.get("class", [])).lower()
+            text = parent.get_text(" ", strip=True)
             if any(token in classes for token in ("eventrow", "event-row", "odds-row")):
                 return parent
-    return link.parent
+            if DROP.search(text) and len(NUMBER.findall(text)) >= 5:
+                return parent
+            fallback = parent
+    return fallback
 
 
 def _cells(row):
     cells = row.select("td, [role=cell]")
     if cells:
         return cells
-    # Some OddsPortal layouts use div-based rows.
-    return row.find_all("div", recursive=False)
+    # Some OddsPortal layouts use div-based rows and CSS grid cells.
+    direct = row.find_all(["div", "span"], recursive=False)
+    if len(direct) >= 6:
+        return direct
+    marked = row.select(
+        '[class*="cell"], [class*="Cell"], [class*="odds"], [class*="Odds"]'
+    )
+    return marked if len(marked) >= 6 else direct
 
 
 def parse_page(html, page_url=BASE):
@@ -60,16 +72,14 @@ def parse_page(html, page_url=BASE):
     league = ""
     seen = set()
 
-    for row in soup.select("tr"):
+    for link in soup.select('a[href*="/football/"]'):
+        row = _row_for(link)
         row_text = row.get_text(" ", strip=True)
         classes = " ".join(row.get("class", [])).lower()
         if "league" in classes or "header" in classes or "dark" in classes:
             league = row_text
             continue
 
-        link = row.select_one('a[href*="/football/"]')
-        if not link:
-            continue
         cells = _cells(row)
         if len(cells) < 6:
             continue
