@@ -1,0 +1,38 @@
+from app.oddsportal import parse_page
+
+
+def test_parse_only_p1_and_p2_from_1x2_rows():
+    html = """
+    <table>
+      <tr class="dark"><td colspan="6">Premier League</td></tr>
+      <tr>
+        <td>20:00</td>
+        <td><a href="/football/england/team-a-team-b/abc123/">Team A - Team B</a></td>
+        <td>-25%</td>
+        <td><span>4.00</span><span>3.00</span></td>
+        <td><span>3.20</span><span>3.10</span></td>
+        <td><span>5.00</span><span>4.00</span></td>
+      </tr>
+    </table>
+    """
+    candidates = parse_page(html, "https://www.oddsportal.com/dropping-odds/")
+    assert [candidate.selection for candidate in candidates] == ["P1", "P2"]
+    assert candidates[0].previous_odds == 4.0
+    assert candidates[0].current_odds == 3.0
+    assert candidates[1].previous_odds == 5.0
+    assert candidates[1].current_odds == 4.0
+    assert all(candidate.league == "Premier League" for candidate in candidates)
+
+
+def test_rejects_non_dropping_odds():
+    html = """
+    <table><tr>
+      <td>20:00</td>
+      <td><a href="/football/england/team-a-team-b/abc123/">Team A - Team B</a></td>
+      <td>-25%</td>
+      <td><span>3.00</span><span>4.00</span></td>
+      <td>draw</td>
+      <td><span>5.00</span><span>4.00</span></td>
+    </tr></table>
+    """
+    assert parse_page(html) == []
