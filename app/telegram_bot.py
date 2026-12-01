@@ -7,7 +7,7 @@ def create_dispatcher():
     @dp.message(CommandStart())
     async def start(message: Message):
         await message.answer(
-            "<b>FOOTBALL INTELLIGENCE</b>\\nСистема подключена. Мониторинг футбольного рынка 1X2.",
+            "<b>FOOTBALL INTELLIGENCE</b>\nСистема подключена. Мониторинг футбольного рынка 1X2.",
             parse_mode="HTML"
         )
     return dp
