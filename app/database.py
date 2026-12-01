@@ -146,6 +146,18 @@ class Database:
                 (stamp, str(chat_id), int(message_id), signal_id),
             )
 
+    def get_trend(self, event_key: str, selection: str, limit: int = 8):
+        with self.connect() as con:
+            rows = con.execute(
+                """
+                SELECT current_odds FROM odds_snapshots
+                WHERE event_key = ? AND selection = ?
+                ORDER BY observed_at DESC, id DESC LIMIT ?
+                """,
+                (event_key, selection, limit),
+            ).fetchall()
+        return [float(row["current_odds"]) for row in reversed(rows)]
+
     def get_signal(self, signal_id: int):
         with self.connect() as con:
             row = con.execute(
