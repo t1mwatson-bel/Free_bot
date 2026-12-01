@@ -1,4 +1,4 @@
-from app.oddsportal import _full_page_url, parse_page
+from app.oddsportal import _challenge_marker, _full_page_url, parse_page
 
 
 def test_parse_only_p1_and_p2_from_1x2_rows():
@@ -44,3 +44,21 @@ def test_full_page_url_removes_next_rsc_transport_parameter():
     assert _full_page_url(url) == (
         "https://www.oddsportal.com/dropping-odds/3/2/1/overall/?lang=en"
     )
+
+
+
+def test_generic_captcha_word_does_not_classify_page_as_challenge():
+    html = """<html><head><title>Football odds</title></head>
+    <body><p>Read our captcha troubleshooting guide.</p></body></html>"""
+    assert _challenge_marker(html) is None
+
+
+def test_cloudflare_challenge_signature_is_detected():
+    html = """<html><head><title>Just a moment...</title></head>
+    <body><div id="cf-chl-widget">Checking your browser</div></body></html>"""
+    assert _challenge_marker(html) == "cf-chl-"
+
+
+def test_access_denied_title_is_detected():
+    html = "<html><head><title>Access Denied</title></head><body></body></html>"
+    assert _challenge_marker(html) == "access denied"
