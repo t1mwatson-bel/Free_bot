@@ -23,6 +23,9 @@ class DatabaseTests(unittest.TestCase):
         self.assertEqual(self.db.create_signal(self.candidate, "2026-12-01T10:00:00+00:00"), 1)
         self.assertIsNone(self.db.create_signal(self.candidate, "2026-12-01T10:03:00+00:00"))
         self.assertEqual(len(self.db.get_unsent_signals()), 1)
+        self.db.save_snapshot(self.candidate, "2026-12-01T10:00:00+00:00")
+        self.db.save_snapshot(self.candidate, "2026-12-01T10:05:00+00:00")
+        self.assertEqual(self.db.get_trend("event-1", "P1"), [2.0, 2.0])
 
     def test_settlement_and_stats(self):
         signal_id = self.db.create_signal(self.candidate, "2026-12-01T10:00:00+00:00")
