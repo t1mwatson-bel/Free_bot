@@ -216,26 +216,41 @@ def fetch_candidates(url):
 
     candidates = parse_page(html, response.url)
     if not candidates:
-        football_positions = [m.start() for m in re.finditer("/football/", html)][:3]
-        football_samples = [
-            " ".join(html[max(0, pos - 350):pos + 900].split())
-            for pos in football_positions
-        ]
-        percent_positions = [m.start() for m in re.finditer("%", html)][:3]
-        percent_samples = [
-            " ".join(html[max(0, pos - 250):pos + 350].split())
-            for pos in percent_positions
-        ]
+        # RSC contains the site's global navigation before the actual page
+        # payload. Log unique football hrefs and data-key contexts rather than
+        # only the first "/football/" strings, which are usually menu entries.
+        href_values = re.findall(
+            r'"href"\\s*:\\s*"([^"]*?/football/[^"]*)"', html
+        )
+        football_hrefs = list(dict.fromkeys(href_values))
+        matchish_hrefs = [
+            href for href in football_hrefs
+            if len([part for part in href.split("/") if part]) >= 4
+        ][:30]
+
+        key_patterns = (
+            r'"(?:odds|drop|percentage|movement|previous|opening|initial|current)[^"]*"',
+            r'"(?:home|away|homeTeam|awayTeam|participant)[^"]*"',
+        )
+        data_samples = []
+        for pattern in key_patterns:
+            for match in list(re.finditer(pattern, html, re.IGNORECASE))[:8]:
+                pos = match.start()
+                data_samples.append(
+                    " ".join(html[max(0, pos - 180):pos + 520].split())
+                )
+
+        tail = " ".join(html[-2200:].split())
         logging.warning(
             "OddsPortal %s response received (%d bytes), but no valid P1/P2 rows "
-            "were parsed. football-links=%d drop-markers=%d percent-signs=%d "
-            "football-samples=%r percent-samples=%r",
+            "were parsed. football-hrefs=%d matchish-hrefs=%r "
+            "drop-markers=%d data-samples=%r payload-tail=%r",
             "RSC" if is_rsc else "HTML",
             len(html),
-            html.count("/football/"),
+            len(football_hrefs),
+            matchish_hrefs,
             len(DROP.findall(html)),
-            html.count("%"),
-            football_samples,
-            percent_samples,
+            data_samples[:12],
+            tail,
         )
     return candidates
