@@ -1,17 +1,18 @@
 import logging
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from app.config import (
     ADMIN_CHAT_ID,
     BOT_TOKEN,
     DATABASE_PATH,
     ODDSPORTAL_URL,
-    SCAN_INTERVAL_SECONDS,
     SIGNAL_CHAT_ID,
 )
 from app.database import Database
 from app.oddsportal import fetch_candidates
+from app.scheduling import kickoff_moscow_date, next_daily_run
 from app.telegram_bot import TelegramBot, run_bot
 
 logging.basicConfig(
@@ -19,40 +20,92 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(message)s",
 )
 
+MOSCOW = ZoneInfo("Europe/Moscow")
+
 
 def scanner(db: Database, stop_event: threading.Event):
     # Separate HTTP session from the Telegram polling thread.
     publisher = TelegramBot(BOT_TOKEN, database=db, signal_chat_id=SIGNAL_CHAT_ID)
-    logging.info("OddsPortal scanner started; interval=%s sec", SCAN_INTERVAL_SECONDS)
+    next_run = next_daily_run(datetime.now(MOSCOW))
+    logging.info(
+        "Планировщик запущен: проверка OddsPortal ежедневно в 00:05 МСК; "
+        "следующий запуск: %s",
+        next_run.strftime("%d.%m.%Y %H:%M:%S"),
+    )
 
     while not stop_event.is_set():
+        now = datetime.now(MOSCOW)
+        if now < next_run:
+            if stop_event.wait(min((next_run - now).total_seconds(), 60)):
+                break
+            continue
+
+        target_date = now.date() + timedelta(days=1)
+        logging.info(
+            "Начинаю суточную проверку OddsPortal. Ищу матчи на %s",
+            target_date.strftime("%d.%m.%Y"),
+        )
         try:
             candidates = fetch_candidates(ODDSPORTAL_URL)
-            stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            tomorrow_candidates = [
+                candidate
+                for candidate in candidates
+                if kickoff_moscow_date(candidate.kickoff_text) == target_date
+            ]
+            excluded = len(candidates) - len(tomorrow_candidates)
+            stamp = datetime.now().astimezone().isoformat(timespec="seconds")
             new_signals = 0
 
-            for candidate in candidates:
+            for candidate in tomorrow_candidates:
                 db.save_snapshot(candidate, stamp)
                 if db.create_signal(candidate, stamp) is not None:
                     new_signals += 1
 
             logging.info(
-                "OddsPortal scan completed: %d candidates, %d new P1/P2 signals",
+                "Результат поиска: найдено кандидатов=%d; матчей на завтра=%d; "
+                "другие даты/неизвестная дата=%d; новых прогнозов=%d",
                 len(candidates),
+                len(tomorrow_candidates),
+                excluded,
                 new_signals,
             )
+
             if SIGNAL_CHAT_ID:
-                publisher.publish_unsent_signals()
-            elif new_signals:
-                logging.warning(
-                    "New signals are stored but not published: SIGNAL_CHAT_ID is not configured"
+                delivery = publisher.publish_unsent_signals(target_date)
+                logging.info(
+                    "Рассылка за %s завершена: отправлено=%d; "
+                    "ожидают отправки=%d; пропущено (другая дата)=%d",
+                    target_date.strftime("%d.%m.%Y"),
+                    delivery["sent"],
+                    delivery["pending"],
+                    delivery["skipped"],
                 )
+            else:
+                logging.info(
+                    "Публикация не настроена: добавьте SIGNAL_CHAT_ID в Bothost. "
+                    "Прогнозы сохранены в базе и не потеряны."
+                )
+
+            stats = db.get_stats()
+            logging.info(
+                "Статистика прогнозов: всего=%d; успешно=%d; неуспешно=%d; "
+                "ожидают результата=%d; проходимость=%.1f%%",
+                stats["total"],
+                stats["successful"],
+                stats["failed"],
+                stats["pending"],
+                stats["success_rate"],
+            )
         except Exception:
             logging.exception(
-                "OddsPortal scan failed; previous database history is preserved"
+                "Суточная проверка не завершилась. История базы сохранена."
             )
 
-        stop_event.wait(SCAN_INTERVAL_SECONDS)
+        next_run = next_daily_run(datetime.now(MOSCOW))
+        logging.info(
+            "Следующая проверка OddsPortal: %s МСК",
+            next_run.strftime("%d.%m.%Y %H:%M:%S"),
+        )
 
 
 def main():
@@ -82,11 +135,11 @@ def main():
             signal_chat_id=SIGNAL_CHAT_ID,
         )
     except KeyboardInterrupt:
-        logging.info("Shutdown requested")
+        logging.info("Остановка по команде")
     finally:
         stop_event.set()
         scanner_thread.join(timeout=10)
-        logging.info("FOOTBALL INTELLIGENCE stopped")
+        logging.info("FOOTBALL INTELLIGENCE остановлен")
 
 
 if __name__ == "__main__":
