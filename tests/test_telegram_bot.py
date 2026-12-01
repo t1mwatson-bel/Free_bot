@@ -23,6 +23,17 @@ class TelegramCardTests(unittest.TestCase):
         self.assertNotIn("2.1", card)
         self.assertNotIn("75", card)
 
+    def test_card_escapes_external_html(self):
+        card = format_signal_card({
+            "id": 9,
+            "home_team": "<b>Injected</b>",
+            "away_team": "Away",
+            "target_team": "Away",
+            "status": "pending",
+        })
+        self.assertIn("&lt;b&gt;Injected&lt;/b&gt;", card)
+        self.assertNotIn("<b>Injected</b>", card)
+
     def test_settled_card_shows_result_and_score(self):
         card = format_signal_card({
             "id": 8,
