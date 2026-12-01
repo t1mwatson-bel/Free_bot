@@ -1,0 +1,40 @@
+import unittest
+
+from app.telegram_bot import format_signal_card
+
+
+class TelegramCardTests(unittest.TestCase):
+    def test_active_card_does_not_expose_odds_or_drop_percent(self):
+        card = format_signal_card({
+            "id": 7,
+            "home_team": "Home FC",
+            "away_team": "Away FC",
+            "target_team": "Away FC",
+            "league": "League",
+            "kickoff_text": "20:00",
+            "status": "pending",
+            "previous_odds": 8.5,
+            "current_odds": 2.1,
+            "drop_percent": -75.0,
+        })
+        self.assertIn("ACTIVE SIGNAL", card)
+        self.assertIn("Away FC — победа", card)
+        self.assertNotIn("8.5", card)
+        self.assertNotIn("2.1", card)
+        self.assertNotIn("75", card)
+
+    def test_settled_card_shows_result_and_score(self):
+        card = format_signal_card({
+            "id": 8,
+            "home_team": "Home",
+            "away_team": "Away",
+            "target_team": "Home",
+            "status": "successful",
+            "final_score": "2-0",
+        })
+        self.assertIn("GOAL ACHIEVED", card)
+        self.assertIn("2-0", card)
+
+
+if __name__ == "__main__":
+    unittest.main()
