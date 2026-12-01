@@ -13,9 +13,7 @@ logging.basicConfig(
 )
 
 
-def scanner(stop_event: threading.Event):
-    db = Database(DATABASE_PATH)
-    db.initialize()
+def scanner(db: Database, stop_event: threading.Event):
     logging.info("OddsPortal scanner started; interval=%s sec", SCAN_INTERVAL_SECONDS)
 
     while not stop_event.is_set():
@@ -43,10 +41,14 @@ def main():
             "BOT_TOKEN is missing; add it to Bothost environment variables"
         )
 
+    # Initialize persistent storage before starting background workers.
+    db = Database(DATABASE_PATH)
+    db.initialize()
+
     stop_event = threading.Event()
     scanner_thread = threading.Thread(
         target=scanner,
-        args=(stop_event,),
+        args=(db, stop_event),
         name="oddsportal-scanner",
         daemon=True,
     )
