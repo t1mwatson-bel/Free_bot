@@ -1,1 +1,1 @@
-"""FOOTBALL INTELLIGENCE application."""\n
+"""FOOTBALL INTELLIGENCE application."""
