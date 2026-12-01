@@ -39,8 +39,6 @@ def test_rejects_non_dropping_odds():
 
 
 
-def test_full_page_url_removes_next_rsc_transport_parameter():
+def test_full_page_url_preserves_next_rsc_transport_parameter():
     url = "https://www.oddsportal.com/dropping-odds/3/2/1/overall/?_rsc=abc123&lang=en"
-    assert _full_page_url(url) == (
-        "https://www.oddsportal.com/dropping-odds/3/2/1/overall/?lang=en"
-    )
+    assert _full_page_url(url) == url
