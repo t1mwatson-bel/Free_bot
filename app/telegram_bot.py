@@ -1,6 +1,7 @@
 """Telegram Bot API client implemented directly with requests."""
 import logging
 import threading
+from datetime import datetime, timezone
 from typing import Optional
 
 import requests
@@ -9,11 +10,72 @@ LONG_POLL_SECONDS = 25
 REQUEST_TIMEOUT_SECONDS = 35
 
 
+def _trend_graph(previous: float, current: float) -> str:
+    # A compact, non-numeric visual indicator; source odds are never displayed.
+    if previous <= 0 or current <= 0 or current >= previous:
+        return "▇▆▅▄▃"
+    return "▇▆▅▄▂"
+
+
+def format_signal_card(signal: dict) -> str:
+    status = signal.get("status", "pending")
+    header = "🟢 <b>ACTIVE SIGNAL</b>"
+    footer = "⏳ Ожидается подтверждение результата"
+    if status == "successful":
+        header = "🟢 <b>GOAL ACHIEVED</b>"
+        footer = f"🏁 Итоговый счёт: <b>{signal.get('final_score') or '—'}</b>"
+    elif status == "failed":
+        header = "🔴 <b>GOAL NOT ACHIEVED</b>"
+        footer = f"🏁 Итоговый счёт: <b>{signal.get('final_score') or '—'}</b>"
+
+    lines = [
+        "⚽ <b>FOOTBALL INTELLIGENCE</b>",
+        header,
+        "",
+        f"<b>{signal.get('home_team', '')}</b> — <b>{signal.get('away_team', '')}</b>",
+    ]
+    if signal.get("league"):
+        lines.append(f"🏆 {signal['league']}")
+    if signal.get("kickoff_text"):
+        lines.append(f"🕒 {signal['kickoff_text']}")
+    lines.extend(
+        [
+            "",
+            f"🎯 Целевое событие: <b>{signal.get('target_team', '')} — победа</b>",
+            f"📉 Индикатор: <code>{_trend_graph(float(signal.get('previous_odds') or 0), float(signal.get('current_odds') or 0))}</code>",
+            "",
+            footer,
+            f"<code>Signal #{signal.get('id', '')}</code>",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def format_stats(stats: dict, title: str) -> str:
+    return (
+        f"<b>{title}</b>\n"
+        f"Всего сигналов: <b>{stats['total']}</b>\n"
+        f"Успешные: <b>{stats['successful']}</b>\n"
+        f"Неуспешные: <b>{stats['failed']}</b>\n"
+        f"Ожидают результата: <b>{stats['pending']}</b>\n"
+        f"Success rate: <b>{stats['success_rate']:.1f}%</b>"
+    )
+
+
 class TelegramBot:
-    def __init__(self, token: str, session: Optional[requests.Session] = None):
-        self.token = token
+    def __init__(
+        self,
+        token: str,
+        session: Optional[requests.Session] = None,
+        database=None,
+        admin_chat_id: str = "",
+        signal_chat_id: str = "",
+    ):
         self.session = session or requests.Session()
         self.api_base = f"https://api.telegram.org/bot{token}"
+        self.database = database
+        self.admin_chat_id = str(admin_chat_id).strip()
+        self.signal_chat_id = str(signal_chat_id).strip()
 
     def _call(self, method: str, *, params=None, json=None, timeout=None):
         response = self.session.post(
@@ -26,7 +88,8 @@ class TelegramBot:
         payload = response.json()
         if not payload.get("ok"):
             raise RuntimeError(
-                f"Telegram API {method} failed: {payload.get('description', 'unknown error')}"
+                f"Telegram API {method} failed: "
+                f"{payload.get('description', 'unknown error')}"
             )
         return payload.get("result")
 
@@ -41,12 +104,131 @@ class TelegramBot:
             },
         )
 
+    def edit_message(self, chat_id, message_id: int, text: str):
+        return self._call(
+            "editMessageText",
+            json={
+                "chat_id": chat_id,
+                "message_id": message_id,
+                "text": text,
+                "parse_mode": "HTML",
+                "disable_web_page_preview": True,
+            },
+        )
+
+    def publish_unsent_signals(self):
+        if not self.database or not self.signal_chat_id:
+            return
+        for signal in self.database.get_unsent_signals():
+            try:
+                sent = self.send_message(
+                    self.signal_chat_id, format_signal_card(signal)
+                )
+                self.database.mark_signal_sent(
+                    signal["id"],
+                    self.signal_chat_id,
+                    sent["message_id"],
+                    datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                )
+                logging.info("Published signal #%s", signal["id"])
+            except Exception:
+                logging.exception("Could not publish signal #%s", signal["id"])
+                break
+
+    def _reply(self, chat_id, text):
+        try:
+            self.send_message(chat_id, text)
+        except Exception:
+            logging.exception("Failed to reply to Telegram chat %s", chat_id)
+
+    def _handle_update(self, update):
+        message = update.get("message") or {}
+        chat = message.get("chat") or {}
+        chat_id = chat.get("id")
+        raw_text = (message.get("text") or "").strip()
+        if chat_id is None or not raw_text.startswith("/"):
+            return
+
+        parts = raw_text.split()
+        command = parts[0].split("@", 1)[0].lower()
+
+        if command in ("/start", "/help"):
+            self._reply(
+                chat_id,
+                "<b>FOOTBALL INTELLIGENCE</b>\n"
+                "Система подключена. Мониторинг футбольного рынка 1X2.\n\n"
+                "Команды:\n"
+                "/stats — статистика сигналов\n"
+                "/result ID success|failed СЧЁТ — внести результат (администратор)",
+            )
+            return
+
+        if command == "/stats":
+            if not self.database:
+                self._reply(chat_id, "Статистика временно недоступна.")
+                return
+            all_stats = format_stats(self.database.get_stats(), "📊 ВСЯ ИСТОРИЯ")
+            week = format_stats(self.database.get_stats(7), "📅 ПОСЛЕДНИЕ 7 ДНЕЙ")
+            month = format_stats(self.database.get_stats(30), "🗓 ПОСЛЕДНИЕ 30 ДНЕЙ")
+            self._reply(chat_id, "\n\n".join((all_stats, week, month)))
+            return
+
+        if command == "/result":
+            if str(chat_id) != self.admin_chat_id or not self.admin_chat_id:
+                self._reply(chat_id, "Команда доступна только администратору.")
+                return
+            if len(parts) != 4:
+                self._reply(chat_id, "Формат: /result ID success|failed СЧЁТ")
+                return
+            try:
+                signal_id = int(parts[1])
+            except ValueError:
+                self._reply(chat_id, "ID сигнала должен быть числом.")
+                return
+            result_word = parts[2].lower()
+            status_map = {
+                "success": "successful",
+                "successful": "successful",
+                "failed": "failed",
+                "failure": "failed",
+            }
+            status = status_map.get(result_word)
+            if not status:
+                self._reply(chat_id, "Результат: success или failed.")
+                return
+            settled = self.database.settle_signal(
+                signal_id,
+                status,
+                parts[3],
+                datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            )
+            if not settled:
+                self._reply(chat_id, "Сигнал не найден или уже получил результат.")
+                return
+            if settled.get("telegram_chat_id") and settled.get("telegram_message_id"):
+                try:
+                    self.edit_message(
+                        settled["telegram_chat_id"],
+                        settled["telegram_message_id"],
+                        format_signal_card(settled),
+                    )
+                except Exception:
+                    logging.exception("Could not update Telegram card for signal #%s", signal_id)
+            self._reply(chat_id, f"Результат сигнала #{signal_id} сохранён.")
+            return
+
+        self._reply(chat_id, "Неизвестная команда. Используйте /help.")
+
     def start_polling(self, stop_event: threading.Event):
-        # getUpdates cannot be used while a webhook is active.
-        self._call("deleteWebhook", params={"drop_pending_updates": "false"})
+        webhook = self._call("getWebhookInfo") or {}
+        if webhook.get("url"):
+            raise RuntimeError(
+                "У Telegram установлен webhook. Отключите его в настройках бота "
+                "перед запуском long polling; бот не будет удалять webhook автоматически."
+            )
+
         offset = None
         logging.info("Telegram Bot API polling started")
-
         while not stop_event.is_set():
             try:
                 params = {
@@ -55,55 +237,36 @@ class TelegramBot:
                 }
                 if offset is not None:
                     params["offset"] = offset
-
                 updates = self._call(
-                    "getUpdates",
-                    params=params,
-                    timeout=REQUEST_TIMEOUT_SECONDS,
+                    "getUpdates", params=params, timeout=REQUEST_TIMEOUT_SECONDS
                 ) or []
-
                 for update in updates:
                     update_id = update.get("update_id")
                     if isinstance(update_id, int):
                         offset = update_id + 1
                     self._handle_update(update)
-
             except requests.RequestException as exc:
                 logging.warning("Telegram network error: %s", exc)
                 stop_event.wait(5)
             except Exception:
                 logging.exception("Telegram polling error")
                 stop_event.wait(5)
-
         logging.info("Telegram polling stopped")
 
-    def _handle_update(self, update):
-        message = update.get("message") or {}
-        chat = message.get("chat") or {}
-        chat_id = chat.get("id")
-        text = (message.get("text") or "").strip()
-        if chat_id is None or not text.startswith("/"):
-            return
 
-        command = text.split()[0].split("@", 1)[0].lower()
-        if command in ("/start", "/help"):
-            answer = (
-                "<b>FOOTBALL INTELLIGENCE</b>\n"
-                "Система подключена. Мониторинг футбольного рынка 1X2.\n\n"
-                "Доступные команды: /start, /help"
-            )
-            try:
-                self.send_message(chat_id, answer)
-            except Exception:
-                logging.exception("Failed to send Telegram response to chat %s", chat_id)
-        else:
-            try:
-                self.send_message(chat_id, "Неизвестная команда. Используйте /help.")
-            except Exception:
-                logging.exception("Failed to send Telegram help response to chat %s", chat_id)
-
-
-def run_bot(token: str, stop_event: threading.Event):
+def run_bot(
+    token: str,
+    stop_event: threading.Event,
+    database=None,
+    admin_chat_id: str = "",
+    signal_chat_id: str = "",
+):
     if not token:
         raise RuntimeError("BOT_TOKEN is missing; set it in Bothost environment variables")
-    TelegramBot(token).start_polling(stop_event)
+    bot = TelegramBot(
+        token,
+        database=database,
+        admin_chat_id=admin_chat_id,
+        signal_chat_id=signal_chat_id,
+    )
+    bot.start_polling(stop_event)
