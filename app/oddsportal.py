@@ -17,7 +17,8 @@ HEADERS = {
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
         "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     ),
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept": "text/x-component, text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "RSC": "1",
     "Accept-Language": "en-US,en;q=0.9",
     "Referer": BASE + "/",
 }
@@ -143,27 +144,28 @@ def parse_page(html, page_url=BASE):
 
 
 def _full_page_url(url):
-    """Remove Next.js RSC transport marker so the request returns a full HTML page."""
-    parts = urlsplit(url)
-    query = [(key, value) for key, value in parse_qsl(parts.query, keep_blank_values=True)
-             if key != "_rsc"]
-    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
+    """Keep the supplied URL intact: _rsc identifies the requested Next.js RSC payload."""
+    return url
 
 
 def fetch_candidates(url):
-    """Fetch the public page as HTML; _rsc is an internal Next.js transport parameter."""
+    """Fetch the OddsPortal Next.js RSC endpoint using its transport header."""
     page_url = _full_page_url(url)
     response = requests.get(page_url, headers=HEADERS, timeout=TIMEOUT_SECONDS)
     logging.info("OddsPortal HTTP status: %s", response.status_code)
     response.raise_for_status()
 
     content_type = response.headers.get("Content-Type", "").lower()
-    if "html" not in content_type and not response.text.lstrip().startswith("<"):
+    is_rsc = "text/x-component" in content_type
+    is_html = "html" in content_type or response.text.lstrip().startswith("<")
+    if not is_rsc and not is_html:
+        preview = response.text[:240].replace("\\n", " ")
         raise RuntimeError(
-            f"OddsPortal did not return a full HTML page (content type: "
-            f"{content_type or 'unknown'}). The response cannot be parsed as a page."
+            f"OddsPortal returned an unsupported response "
+            f"(content type: {content_type or 'unknown'}; preview: {preview!r})"
         )
 
+    # RSC Flight payloads may contain server-rendered HTML fragments.
     html = response.text
     lowered = html.lower()
     if any(marker in lowered for marker in (
@@ -173,9 +175,12 @@ def fetch_candidates(url):
 
     candidates = parse_page(html, response.url)
     if not candidates:
+        preview = html[:500].replace("\\n", " ")
         logging.warning(
-            "OddsPortal page loaded (%d bytes), but no valid P1/P2 rows were parsed. "
-            "The page layout or response may have changed.",
+            "OddsPortal %s response received (%d bytes), but no valid P1/P2 rows "
+            "were parsed. Response preview: %s",
+            "RSC" if is_rsc else "HTML",
             len(html),
+            preview,
         )
     return candidates
