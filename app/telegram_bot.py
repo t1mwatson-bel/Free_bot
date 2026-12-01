@@ -126,10 +126,18 @@ class TelegramBot:
             },
         )
 
-    def publish_unsent_signals(self):
+    def publish_unsent_signals(self, target_date):
+        """Publish only pending signals whose kickoff date is the requested date."""
+        from .scheduling import kickoff_moscow_date
+
+        stats = {"sent": 0, "pending": 0, "skipped": 0}
         if not self.database or not self.signal_chat_id:
-            return
+            return stats
+
         for signal in self.database.get_unsent_signals():
+            if kickoff_moscow_date(signal.get("kickoff_text", "")) != target_date:
+                stats["skipped"] += 1
+                continue
             try:
                 signal["trend_values"] = self.database.get_trend(
                     signal["event_key"], signal["selection"]
@@ -143,10 +151,16 @@ class TelegramBot:
                     sent["message_id"],
                     datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 )
-                logging.info("Published signal #%s", signal["id"])
+                stats["sent"] += 1
+                logging.info("Сигнал #%s отправлен в Telegram", signal["id"])
             except Exception:
-                logging.exception("Could not publish signal #%s", signal["id"])
+                stats["pending"] += 1
+                logging.exception(
+                    "Не удалось отправить сигнал #%s; он останется в базе",
+                    signal["id"],
+                )
                 break
+        return stats
 
     def _reply(self, chat_id, text):
         try:
