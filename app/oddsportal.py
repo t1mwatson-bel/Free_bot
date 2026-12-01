@@ -187,7 +187,7 @@ def _page_diagnostics(html):
     title = soup.title.get_text(" ", strip=True) if soup.title else "(no title)"
     for node in soup.select("script, style, noscript"):
         node.decompose()
-    preview = re.sub(r"\\s+", " ", soup.get_text(" ", strip=True))[:240]
+    preview = re.sub(r"\s+", " ", soup.get_text(" ", strip=True))[:240]
     return title[:120], preview
 
 def fetch_candidates(url):
