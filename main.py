@@ -1,6 +1,6 @@
 import logging
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from app.config import (
@@ -40,32 +40,33 @@ def scanner(db: Database, stop_event: threading.Event):
                 break
             continue
 
-        target_date = now.date() + timedelta(days=1)
+        target_date = now.date()
         logging.info(
-            "Начинаю суточную проверку OddsPortal. Ищу матчи на %s",
+            "Начинаю суточную проверку OddsPortal. Ищу матчи на сегодня: %s",
             target_date.strftime("%d.%m.%Y"),
         )
         try:
             candidates = fetch_candidates(ODDSPORTAL_URL)
-            tomorrow_candidates = [
+            today_candidates = [
                 candidate
                 for candidate in candidates
                 if kickoff_moscow_date(candidate.kickoff_text) == target_date
             ]
-            excluded = len(candidates) - len(tomorrow_candidates)
+            excluded = len(candidates) - len(today_candidates)
             stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
             new_signals = 0
 
-            for candidate in tomorrow_candidates:
+            for candidate in today_candidates:
                 db.save_snapshot(candidate, stamp)
                 if db.create_signal(candidate, stamp) is not None:
                     new_signals += 1
 
             logging.info(
-                "Результат поиска: найдено кандидатов=%d; матчей на завтра=%d; "
-                "другие даты/неизвестная дата=%d; новых прогнозов=%d",
+                "Результат поиска: найдено кандидатов=%d; "
+                "матчей на сегодня=%d; другие даты/неизвестная дата=%d; "
+                "новых прогнозов=%d",
                 len(candidates),
-                len(tomorrow_candidates),
+                len(today_candidates),
                 excluded,
                 new_signals,
             )
