@@ -216,16 +216,26 @@ def fetch_candidates(url):
 
     candidates = parse_page(html, response.url)
     if not candidates:
-        preview = " ".join(html[:500].split())
-        football_links = html.count("/football/")
-        drop_markers = len(DROP.findall(html))
+        football_positions = [m.start() for m in re.finditer("/football/", html)][:3]
+        football_samples = [
+            " ".join(html[max(0, pos - 350):pos + 900].split())
+            for pos in football_positions
+        ]
+        percent_positions = [m.start() for m in re.finditer("%", html)][:3]
+        percent_samples = [
+            " ".join(html[max(0, pos - 250):pos + 350].split())
+            for pos in percent_positions
+        ]
         logging.warning(
             "OddsPortal %s response received (%d bytes), but no valid P1/P2 rows "
-            "were parsed. football-links=%d drop-markers=%d preview=%s",
+            "were parsed. football-links=%d drop-markers=%d percent-signs=%d "
+            "football-samples=%r percent-samples=%r",
             "RSC" if is_rsc else "HTML",
             len(html),
-            football_links,
-            drop_markers,
-            preview,
+            html.count("/football/"),
+            len(DROP.findall(html)),
+            html.count("%"),
+            football_samples,
+            percent_samples,
         )
     return candidates
