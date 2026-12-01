@@ -27,43 +27,51 @@ def _trend_graph(values) -> str:
 
 
 def format_signal_card(signal: dict) -> str:
+    """Build a clean subscriber-facing card without internal selection data."""
     status = signal.get("status", "pending")
-    header = "🟢 <b>ACTIVE SIGNAL</b>"
-    footer = "⏳ Ожидается подтверждение результата"
+    header = "🟢 <b>НОВЫЙ ПРОГНОЗ</b>"
+    footer = "⏳ <i>Ожидает завершения матча</i>"
     if status == "successful":
-        header = "🟢 <b>GOAL ACHIEVED</b>"
-        footer = f"🏁 Итоговый счёт: <b>{escape(str(signal.get('final_score') or '—'))}</b>"
+        header = "🟢 <b>ПРОГНОЗ СБЫЛСЯ</b>"
+        footer = (
+            "✅ <b>Целевая команда забила</b>\n"
+            f"🏁 Итоговый счёт: <b>{escape(str(signal.get('final_score') or '—'))}</b>"
+        )
     elif status == "failed":
-        header = "🔴 <b>GOAL NOT ACHIEVED</b>"
-        footer = f"🏁 Итоговый счёт: <b>{escape(str(signal.get('final_score') or '—'))}</b>"
+        header = "🔴 <b>ПРОГНОЗ НЕ СБЫЛСЯ</b>"
+        footer = (
+            "❌ <b>Целевая команда не забила</b>\n"
+            f"🏁 Итоговый счёт: <b>{escape(str(signal.get('final_score') or '—'))}</b>"
+        )
 
     lines = [
         "⚽ <b>FOOTBALL INTELLIGENCE</b>",
         header,
         "",
-        f"<b>{escape(str(signal.get('home_team', '')))}</b> — "
-        f"<b>{escape(str(signal.get('away_team', '')))}</b>",
+        f"🏟 <b>{escape(str(signal.get('home_team', '')))}</b>",
+        f"      <i>против</i>",
+        f"🏟 <b>{escape(str(signal.get('away_team', '')))}</b>",
     ]
     if signal.get("league"):
-        lines.append(f"🏆 {escape(str(signal['league']))}")
+        lines.extend(["", f"🏆 {escape(str(signal['league']))}"])
     if signal.get("kickoff_text"):
         from .scheduling import kickoff_moscow_datetime
         kickoff = kickoff_moscow_datetime(signal["kickoff_text"])
         kickoff_label = (
-            kickoff.strftime("%d.%m.%Y %H:%M МСК")
+            kickoff.strftime("%d.%m.%Y · %H:%M МСК")
             if kickoff else str(signal["kickoff_text"])
         )
-        lines.append(f"🕒 {escape(kickoff_label)}")
-    lines.extend(
-        [
-            "",
-            f"🎯 Прогноз: <b>{escape(str(signal.get('target_team', '')))} забьёт минимум 1 гол</b>",
-            f"📉 Индикатор: <code>{_trend_graph(signal.get('trend_values') or [signal.get('previous_odds'), signal.get('current_odds')])}</code>",
-            "",
-            footer,
-            f"<code>Signal #{signal.get('id', '')}</code>",
-        ]
-    )
+        lines.append(f"🗓 {escape(kickoff_label)}")
+
+    lines.extend([
+        "",
+        "━━━━━━━━━━━━━━━━━━",
+        "🎯 <b>НАШ ПРОГНОЗ</b>",
+        f"<b>{escape(str(signal.get('target_team', '')))} забьёт минимум 1 гол</b>",
+        "━━━━━━━━━━━━━━━━━━",
+        "",
+        footer,
+    ])
     return "\n".join(lines)
 
 
