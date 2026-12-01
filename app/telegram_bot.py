@@ -134,7 +134,7 @@ class TelegramBot:
         if not self.database or not self.signal_chat_id:
             return stats
 
-        for signal in self.database.get_unsent_signals():
+        for signal in self.database.get_unsent_signals(limit=10000):
             if kickoff_moscow_date(signal.get("kickoff_text", "")) != target_date:
                 stats["skipped"] += 1
                 continue
