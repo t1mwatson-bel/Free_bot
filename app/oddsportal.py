@@ -22,14 +22,14 @@ HEADERS = {
     "Referer": BASE + "/",
 }
 
-NUMBER = re.compile(r"(?<![\\w])\\d+(?:[.,]\\d+)?(?![\\w])")
-DROP = re.compile(r"[-−]\\s*(\\d+(?:[.,]\\d+)?)\\s*%")
+NUMBER = re.compile(r"(?<![\w])\d+(?:[.,]\d+)?(?![\w])")
+DROP = re.compile(r"[-−]\s*(\d+(?:[.,]\d+)?)\s*%")
 
 
 def _numbers(text):
     return [
         float(value.replace(",", "."))
-        for value in NUMBER.findall((text or "").replace("\\xa0", " "))
+        for value in NUMBER.findall((text or "").replace("\xa0", " "))
     ]
 
 
