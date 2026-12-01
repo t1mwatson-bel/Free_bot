@@ -48,7 +48,7 @@ def test_full_page_url_removes_next_rsc_transport_parameter():
 
 
 def test_generic_captcha_word_does_not_classify_page_as_challenge():
-    html = """<html><head><title>Football odds</title></head>
+    html = """<html><head><title>Captcha troubleshooting guide</title></head>
     <body><p>Read our captcha troubleshooting guide.</p></body></html>"""
     assert _challenge_marker(html) is None
 
