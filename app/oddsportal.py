@@ -93,9 +93,9 @@ def parse_rsc_page(payload, page_url=BASE):
     for index, href_match in enumerate(href_matches):
         raw_href = href_match.group(1)
         href = (
-            raw_href.replace(r"\\u0026", "&")
-            .replace(r"\\u002F", "/")
-            .replace(r"\\/", "/")
+            raw_href.replace(r"\u0026", "&")
+            .replace(r"\u002F", "/")
+            .replace(r"\/", "/")
         )
         match_url = urljoin(page_url, href)
         event_key = hashlib.sha256(
