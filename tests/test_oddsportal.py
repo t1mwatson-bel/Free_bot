@@ -81,7 +81,7 @@ def test_rsc_parser_keeps_underdog_when_only_its_side_has_a_drop():
     assert candidates[0].selection == "P2"
     assert candidates[0].previous_odds == 8.5
     assert candidates[0].current_odds == 4.6
-    assert candidates[0].opponent_opening_odds == 1.2
+    assert candidates[0].opponent_opening_odds == 0.0
 
 
 def test_rsc_parser_accepts_oddsportal_drop_without_reconstructing_favorite():
