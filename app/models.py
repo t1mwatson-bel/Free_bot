@@ -12,6 +12,7 @@ class DropCandidate:
     current_odds: float
     drop_percent: float
     match_url: str
+    opponent_opening_odds: float = 0.0
 
     @property
     def target_team(self):
