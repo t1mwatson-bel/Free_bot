@@ -165,13 +165,21 @@ def parse_rsc_page(payload, page_url=BASE):
             }
 
     result = []
+    events_with_both_sides = 0
+    events_missing_side = 0
+    filter_rejections = 0
+    rejection_samples = []
+
     for event in events.values():
         outcomes = event["outcomes"]
+        if not (outcomes.get("P1") and outcomes.get("P2")):
+            events_missing_side += 1
+            continue
+        events_with_both_sides += 1
+
         for selection in ("P1", "P2"):
             selected = outcomes.get(selection)
             opponent = outcomes.get("P2" if selection == "P1" else "P1")
-            if not selected or not opponent:
-                continue
             candidate = DropCandidate(
                 event_key=hashlib.sha256(
                     event["url"].split("#", 1)[0].encode("utf-8")
@@ -189,13 +197,33 @@ def parse_rsc_page(payload, page_url=BASE):
             )
             if keep_candidate(candidate):
                 result.append(candidate)
+            else:
+                filter_rejections += 1
+                if len(rejection_samples) < 12:
+                    favorite = min(selected["previous"], opponent["previous"])
+                    outsider = max(selected["previous"], opponent["previous"])
+                    ratio = outsider / favorite if favorite > 0 else 0.0
+                    rejection_samples.append(
+                        "%s - %s %s: selected_open=%.2f current=%.2f "
+                        "opponent_open=%.2f favorite=%.2f outsider=%.2f ratio=%.2f "
+                        "drop=%s"
+                        % (
+                            event["home"], event["away"], selection,
+                            selected["previous"], selected["current"],
+                            opponent["previous"], favorite, outsider, ratio,
+                            selected["current"] < selected["previous"],
+                        )
+                    )
 
     if not result:
         logging.info(
             "OddsPortal RSC parser diagnostics: row-blocks=%d, rows-with-href=%d, "
-            "rows-with-teams=%d, dropped-outcomes=%d, joined-events=%d",
+            "rows-with-teams=%d, dropped-outcomes=%d, unique-events=%d, "
+            "events-with-both-sides=%d, events-missing-side=%d, "
+            "filter-rejections=%d, rejection-samples=%r",
             len(row_starts), rows_with_href, rows_with_teams,
-            outcomes_with_drop, len(events),
+            outcomes_with_drop, len(events), events_with_both_sides,
+            events_missing_side, filter_rejections, rejection_samples,
         )
     return result
 
