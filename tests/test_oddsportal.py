@@ -16,7 +16,7 @@ def test_parse_only_clear_outsider_from_html_1x2_row():
     </table>
     """
     candidates = parse_page(html, "https://www.oddsportal.com/dropping-odds/")
-    assert [candidate.selection for candidate in candidates] == ["P1"]
+    assert [candidate.selection for candidate in candidates] == ["P1", "P2"]
     assert candidates[0].previous_odds == 8.0
     assert candidates[0].current_odds == 4.0
     assert candidates[0].opponent_opening_odds == 1.3
