@@ -82,37 +82,44 @@ def _rsc_text_values(block):
 
 
 def parse_rsc_page(payload, page_url=BASE):
-    """Parse OddsPortal Flight rows, joining the separate 1/X/2 blocks per event."""
+    """Parse complete serialized event rows and join P1/P2 outcomes by event URL."""
     source = payload or ""
-    href_pattern = re.compile(
-        r'"href"\s*:\s*"([^"]*?/football/h2h/[^"]*)"'
-    )
-    href_matches = list(href_pattern.finditer(source))
     row_starts = [match.start() for match in RSC_ROW_END.finditer(source)]
-    events = {}
+    if not row_starts:
+        return []
 
-    for index, href_match in enumerate(href_matches):
+    events = {}
+    rows_with_href = 0
+    rows_with_teams = 0
+    outcomes_with_drop = 0
+
+    for row_index, row_start in enumerate(row_starts):
+        row_end = row_starts[row_index + 1] if row_index + 1 < len(row_starts) else len(source)
+        block = source[row_start:row_end]
+
+        href_match = re.search(
+            r'"href"\\s*:\\s*"([^"]*?/football/h2h/[^"]*)"', block
+        )
+        if not href_match:
+            continue
+        rows_with_href += 1
+
         raw_href = href_match.group(1)
         href = (
-            raw_href.replace(r"\u0026", "&")
-            .replace(r"\u002F", "/")
-            .replace(r"\/", "/")
+            raw_href.replace(r"\\u0026", "&")
+            .replace(r"\\u002F", "/")
+            .replace(r"\\/", "/")
         )
         match_url = urljoin(page_url, href)
         event_key = hashlib.sha256(
             match_url.split("#", 1)[0].encode("utf-8")
         ).hexdigest()
-        end = href_matches[index + 1].start() if index + 1 < len(href_matches) else len(source)
-        # Include the enclosing serialized row: participant/date metadata can
-        # appear immediately before the href component in the Flight payload.
-        preceding_rows = [pos for pos in row_starts if pos <= href_match.start()]
-        start = preceding_rows[-1] if preceding_rows else href_match.start()
-        block = source[start:end]
 
-        home_match = re.search(r'"homeParticipant"\s*:\s*"([^"]+)"', block)
-        away_match = re.search(r'"awayParticipant"\s*:\s*"([^"]+)"', block)
+        home_match = re.search(r'"homeParticipant"\\s*:\\s*"([^"]+)"', block)
+        away_match = re.search(r'"awayParticipant"\\s*:\\s*"([^"]+)"', block)
         if not (home_match and away_match):
             continue
+        rows_with_teams += 1
 
         event = events.setdefault(event_key, {
             "home": home_match.group(1).strip(),
@@ -121,21 +128,23 @@ def parse_rsc_page(payload, page_url=BASE):
             "url": match_url,
             "outcomes": {},
         })
-        kickoff_match = re.search(r'"date"\s*:\s*"([^"]+)"', block)
+        kickoff_match = re.search(r'"date"\\s*:\\s*"([^"]+)"', block)
         if kickoff_match and not event["kickoff"]:
             event["kickoff"] = kickoff_match.group(1)
 
-        outcome_starts = list(re.finditer(r'\["\$","li","([12])",\{', block))
-        for outcome_index, outcome_match in enumerate(outcome_starts):
+        # The live Flight response commonly puts only one outcome (1 or 2)
+        # in each row. Stop each outcome at the next outcome or bookmakers li.
+        outcome_matches = list(re.finditer(r'\\["\\$","li","([12])",\\{', block))
+        for outcome_index, outcome_match in enumerate(outcome_matches):
             outcome_start = outcome_match.start()
-            outcome_end = (
-                outcome_starts[outcome_index + 1].start()
-                if outcome_index + 1 < len(outcome_starts)
-                else block.find('["$","li","bookies"', outcome_start)
-            )
-            if outcome_end < 0:
-                outcome_end = len(block)
+            next_outcomes = [
+                m.start() for m in outcome_matches[outcome_index + 1:]
+            ]
+            bookies_pos = block.find('["$","li","bookies"', outcome_start)
+            possible_ends = next_outcomes + ([bookies_pos] if bookies_pos >= 0 else [])
+            outcome_end = min(possible_ends) if possible_ends else len(block)
             outcome = block[outcome_start:outcome_end]
+
             drop_match = DROP.search(outcome)
             if not drop_match:
                 continue
@@ -147,6 +156,7 @@ def parse_rsc_page(payload, page_url=BASE):
             if len(values) < 2:
                 continue
 
+            outcomes_with_drop += 1
             selection = "P1" if outcome_match.group(1) == "1" else "P2"
             event["outcomes"][selection] = {
                 "previous": values[0],
@@ -155,7 +165,7 @@ def parse_rsc_page(payload, page_url=BASE):
             }
 
     result = []
-    for event_key, event in events.items():
+    for event in events.values():
         outcomes = event["outcomes"]
         for selection in ("P1", "P2"):
             selected = outcomes.get(selection)
@@ -163,7 +173,9 @@ def parse_rsc_page(payload, page_url=BASE):
             if not selected or not opponent:
                 continue
             candidate = DropCandidate(
-                event_key=event_key,
+                event_key=hashlib.sha256(
+                    event["url"].split("#", 1)[0].encode("utf-8")
+                ).hexdigest(),
                 home_team=event["home"],
                 away_team=event["away"],
                 league="",
@@ -178,6 +190,13 @@ def parse_rsc_page(payload, page_url=BASE):
             if keep_candidate(candidate):
                 result.append(candidate)
 
+    if not result:
+        logging.info(
+            "OddsPortal RSC parser diagnostics: row-blocks=%d, rows-with-href=%d, "
+            "rows-with-teams=%d, dropped-outcomes=%d, joined-events=%d",
+            len(row_starts), rows_with_href, rows_with_teams,
+            outcomes_with_drop, len(events),
+        )
     return result
 
 def parse_page(html, page_url=BASE):
