@@ -22,7 +22,7 @@ def test_parse_only_clear_outsider_from_html_1x2_row():
     assert candidates[0].opponent_opening_odds == 1.3
 
 
-def test_rejects_non_dropping_or_not_clear_outsider():
+def test_html_fallback_accepts_the_falling_outcome_without_favorite_filter():
     html = """
     <table><tr>
       <td>20:00</td>
@@ -33,7 +33,11 @@ def test_rejects_non_dropping_or_not_clear_outsider():
       <td><span>5.00</span><span>4.00</span></td>
     </tr></table>
     """
-    assert parse_page(html) == []
+    candidates = parse_page(html)
+    assert len(candidates) == 1
+    assert candidates[0].selection == "P2"
+    assert candidates[0].previous_odds == 5.0
+    assert candidates[0].current_odds == 4.0
 
 
 def test_full_page_url_preserves_next_rsc_transport_parameter():
