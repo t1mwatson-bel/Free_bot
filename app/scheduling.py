@@ -25,13 +25,20 @@ def kickoff_moscow_date(kickoff_text):
 
 
 def next_daily_run(now=None):
-    """Return the next 00:05 Moscow run time, always strictly in the future."""
+    """Return the next scheduled Moscow scan: 00:05 or 09:00."""
     current = now or datetime.now(MOSCOW)
     if current.tzinfo is None:
         current = current.replace(tzinfo=MOSCOW)
     else:
         current = current.astimezone(MOSCOW)
-    target = current.replace(hour=0, minute=5, second=0, microsecond=0)
-    if target <= current:
-        target += timedelta(days=1)
-    return target
+
+    today_runs = [
+        current.replace(hour=0, minute=5, second=0, microsecond=0),
+        current.replace(hour=9, minute=0, second=0, microsecond=0),
+    ]
+    for target in today_runs:
+        if target > current:
+            return target
+    return (current + timedelta(days=1)).replace(
+        hour=0, minute=5, second=0, microsecond=0
+    )
