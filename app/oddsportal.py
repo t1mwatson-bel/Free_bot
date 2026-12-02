@@ -88,6 +88,7 @@ def parse_rsc_page(payload, page_url=BASE):
         r'"href"\s*:\s*"([^"]*?/football/h2h/[^"]*)"'
     )
     href_matches = list(href_pattern.finditer(source))
+    row_starts = [match.start() for match in RSC_ROW_END.finditer(source)]
     events = {}
 
     for index, href_match in enumerate(href_matches):
@@ -102,7 +103,11 @@ def parse_rsc_page(payload, page_url=BASE):
             match_url.split("#", 1)[0].encode("utf-8")
         ).hexdigest()
         end = href_matches[index + 1].start() if index + 1 < len(href_matches) else len(source)
-        block = source[href_match.start():end]
+        # Include the enclosing serialized row: participant/date metadata can
+        # appear immediately before the href component in the Flight payload.
+        preceding_rows = [pos for pos in row_starts if pos <= href_match.start()]
+        start = preceding_rows[-1] if preceding_rows else href_match.start()
+        block = source[start:end]
 
         home_match = re.search(r'"homeParticipant"\s*:\s*"([^"]+)"', block)
         away_match = re.search(r'"awayParticipant"\s*:\s*"([^"]+)"', block)
