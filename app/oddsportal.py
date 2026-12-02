@@ -81,123 +81,93 @@ def _rsc_text_values(block):
 
 
 def parse_rsc_page(payload, page_url=BASE):
-    """Parse P1/P2 dropping-odds rows from OddsPortal's Next.js Flight payload."""
-    result = []
-    seen = set()
+    """Parse OddsPortal Flight rows, joining the separate 1/X/2 blocks per event."""
     source = payload or ""
+    href_pattern = re.compile(
+        r'"href"\\s*:\\s*"([^"]*?/football/h2h/[^"]*)"'
+    )
+    href_matches = list(href_pattern.finditer(source))
+    events = {}
 
-    # A Flight event can contain nested divs that reuse the key "0-0".
-    # Splitting at every such div can cut the teams/date away from the odds
-    # cells. Instead, anchor blocks on unique h2h event URLs and use the
-    # nearest enclosing row start plus the next distinct event URL.
-    href_matches = list(re.finditer(
-        r'"href"\s*:\s*"([^"]*?/football/h2h/[^"]*)"', source
-    ))
-    event_links = []
-    event_link_keys = set()
-    for href_match in href_matches:
+    for index, href_match in enumerate(href_matches):
         raw_href = href_match.group(1)
-        normalized_href = (
+        href = (
             raw_href.replace(r"\\u0026", "&")
             .replace(r"\\u002F", "/")
             .replace(r"\\/", "/")
         )
-        event_base = normalized_href.split("#", 1)[0]
-        if event_base in event_link_keys:
-            continue
-        event_link_keys.add(event_base)
-        event_links.append((href_match.start(), href_match, normalized_href))
-
-    row_starts = [match.start() for match in RSC_ROW_END.finditer(source)]
-    for index, (href_pos, href_match, normalized_href) in enumerate(event_links):
-        preceding_rows = [pos for pos in row_starts if pos <= href_pos]
-        start = preceding_rows[-1] if preceding_rows else href_pos
-        end = event_links[index + 1][0] if index + 1 < len(event_links) else len(source)
-        row = source[start:end]
-
-        href_match_in_row = re.search(r'"href"\s*:\s*"([^"]*?/football/h2h/[^"]*)"', row)
-        if href_match_in_row is None:
-            continue
-        home_match = re.search(r'"homeParticipant"\s*:\s*"([^"]+)"', row)
-        away_match = re.search(r'"awayParticipant"\s*:\s*"([^"]+)"', row)
-        if not (href_match and home_match and away_match):
-            continue
-
-        href = normalized_href
         match_url = urljoin(page_url, href)
         event_key = hashlib.sha256(
             match_url.split("#", 1)[0].encode("utf-8")
         ).hexdigest()
-        home, away = home_match.group(1).strip(), away_match.group(1).strip()
-        kickoff_match = re.search(r'"date"\s*:\s*"([^"]+)"', row)
-        kickoff_text = kickoff_match.group(1) if kickoff_match else ""
+        end = href_matches[index + 1].start() if index + 1 < len(href_matches) else len(source)
+        block = source[href_match.start():end]
 
-        outcome_starts = list(re.finditer(r'\["\$","li","([12])",\{', row))
-        opening_odds_by_selection = {}
-        for pre_index, pre_match in enumerate(outcome_starts):
-            pre_start = pre_match.start()
-            pre_end = (
-                outcome_starts[pre_index + 1].start()
-                if pre_index + 1 < len(outcome_starts)
-                else row.find('["$","li","bookies"', pre_start)
-            )
-            if pre_end < 0:
-                pre_end = len(row)
-            pre_values = []
-            for value in _rsc_text_values(row[pre_start:pre_end]):
-                if DROP.fullmatch(value.strip()):
-                    continue
-                pre_values.extend(_numbers(value))
-            if pre_values:
-                opening_odds_by_selection[
-                    "P1" if pre_match.group(1) == "1" else "P2"
-                ] = pre_values[0]
+        home_match = re.search(r'"homeParticipant"\\s*:\\s*"([^"]+)"', block)
+        away_match = re.search(r'"awayParticipant"\\s*:\\s*"([^"]+)"', block)
+        if not (home_match and away_match):
+            continue
 
+        event = events.setdefault(event_key, {
+            "home": home_match.group(1).strip(),
+            "away": away_match.group(1).strip(),
+            "kickoff": "",
+            "url": match_url,
+            "outcomes": {},
+        })
+        kickoff_match = re.search(r'"date"\\s*:\\s*"([^"]+)"', block)
+        if kickoff_match and not event["kickoff"]:
+            event["kickoff"] = kickoff_match.group(1)
+
+        outcome_starts = list(re.finditer(r'\\["\\$","li","([12])",\\{', block))
         for outcome_index, outcome_match in enumerate(outcome_starts):
             outcome_start = outcome_match.start()
             outcome_end = (
                 outcome_starts[outcome_index + 1].start()
                 if outcome_index + 1 < len(outcome_starts)
-                else row.find('["$","li","bookies"', outcome_start)
+                else block.find('["$","li","bookies"', outcome_start)
             )
             if outcome_end < 0:
-                outcome_end = len(row)
-            outcome = row[outcome_start:outcome_end]
-
+                outcome_end = len(block)
+            outcome = block[outcome_start:outcome_end]
             drop_match = DROP.search(outcome)
             if not drop_match:
                 continue
-            visible_values = _rsc_text_values(outcome)
-            odds_values = []
-            for value in visible_values:
-                # The drop label is not an odds value. Read the visible old/new
-                # odds exactly as rendered in the two span children.
-                if DROP.fullmatch(value.strip()):
-                    continue
-                odds_values.extend(_numbers(value))
-            if len(odds_values) < 2:
+
+            values = []
+            for value in _rsc_text_values(outcome):
+                if not DROP.fullmatch(value.strip()):
+                    values.extend(_numbers(value))
+            if len(values) < 2:
                 continue
 
             selection = "P1" if outcome_match.group(1) == "1" else "P2"
-            identity = (event_key, selection)
-            if identity in seen:
-                continue
-            seen.add(identity)
+            event["outcomes"][selection] = {
+                "previous": values[0],
+                "current": values[1],
+                "drop": -float(drop_match.group(1).replace(",", ".")),
+            }
 
+    result = []
+    for event_key, event in events.items():
+        outcomes = event["outcomes"]
+        for selection in ("P1", "P2"):
+            selected = outcomes.get(selection)
+            opponent = outcomes.get("P2" if selection == "P1" else "P1")
+            if not selected or not opponent:
+                continue
             candidate = DropCandidate(
                 event_key=event_key,
-                home_team=home,
-                away_team=away,
+                home_team=event["home"],
+                away_team=event["away"],
                 league="",
-                kickoff_text=kickoff_text,
+                kickoff_text=event["kickoff"],
                 selection=selection,
-                previous_odds=odds_values[0],
-                current_odds=odds_values[1],
-                drop_percent=-float(drop_match.group(1).replace(",", ".")),
-                match_url=match_url,
-                opponent_opening_odds=opening_odds_by_selection.get(
-                    "P2" if selection == "P1" else "P1", 0.0
-                ),
+                previous_odds=selected["previous"],
+                current_odds=selected["current"],
+                drop_percent=selected["drop"],
+                match_url=event["url"],
+                opponent_opening_odds=opponent["previous"],
             )
             if keep_candidate(candidate):
                 result.append(candidate)
