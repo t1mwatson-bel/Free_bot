@@ -98,7 +98,7 @@ def parse_rsc_page(payload, page_url=BASE):
         block = source[row_start:row_end]
 
         href_match = re.search(
-            r'"href"\\s*:\\s*"([^"]*?/football/h2h/[^"]*)"', block
+            r'"href"\s*:\s*"([^"]*?/football/h2h/[^"]*)"', block
         )
         if not href_match:
             continue
@@ -106,17 +106,17 @@ def parse_rsc_page(payload, page_url=BASE):
 
         raw_href = href_match.group(1)
         href = (
-            raw_href.replace(r"\\u0026", "&")
-            .replace(r"\\u002F", "/")
-            .replace(r"\\/", "/")
+            raw_href.replace(r"\u0026", "&")
+            .replace(r"\u002F", "/")
+            .replace(r"\/", "/")
         )
         match_url = urljoin(page_url, href)
         event_key = hashlib.sha256(
             match_url.split("#", 1)[0].encode("utf-8")
         ).hexdigest()
 
-        home_match = re.search(r'"homeParticipant"\\s*:\\s*"([^"]+)"', block)
-        away_match = re.search(r'"awayParticipant"\\s*:\\s*"([^"]+)"', block)
+        home_match = re.search(r'"homeParticipant"\s*:\s*"([^"]+)"', block)
+        away_match = re.search(r'"awayParticipant"\s*:\s*"([^"]+)"', block)
         if not (home_match and away_match):
             continue
         rows_with_teams += 1
@@ -128,13 +128,13 @@ def parse_rsc_page(payload, page_url=BASE):
             "url": match_url,
             "outcomes": {},
         })
-        kickoff_match = re.search(r'"date"\\s*:\\s*"([^"]+)"', block)
+        kickoff_match = re.search(r'"date"\s*:\s*"([^"]+)"', block)
         if kickoff_match and not event["kickoff"]:
             event["kickoff"] = kickoff_match.group(1)
 
         # The live Flight response commonly puts only one outcome (1 or 2)
         # in each row. Stop each outcome at the next outcome or bookmakers li.
-        outcome_matches = list(re.finditer(r'\\["\\$","li","([12])",\\{', block))
+        outcome_matches = list(re.finditer(r'\["\$","li","([12])",\{', block))
         for outcome_index, outcome_match in enumerate(outcome_matches):
             outcome_start = outcome_match.start()
             next_outcomes = [
