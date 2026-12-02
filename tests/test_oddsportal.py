@@ -87,3 +87,34 @@ def test_parse_oddsportal_rsc_event_row_for_p1_and_p2():
     assert candidates[1].current_odds == 7.00
     assert candidates[1].opponent_opening_odds == 1.20
     assert candidates[1].drop_percent == -44
+
+
+def test_parse_rsc_page_joins_separate_outcome_rows_for_same_match():
+    from app.oddsportal import parse_rsc_page
+
+    payload = r'''
+    ["$","div","0-0",{"children":[
+      ["$","$L85",null,{"href":"/football/h2h/home-abc/away-def/#event:1X2;4",
+        "children":[["$","$Lbc",null,{"homeParticipant":"Home FC","awayParticipant":"Away FC"}],
+          ["$","$Lbb",null,{"date":"datet t1796156100-5-1-0-0"}]]}],
+      ["$","ul",null,{"children":[["$","li","1",{"children":[
+        ["$","div",null,{"children":"-58%"}],
+        ["$","span",null,{"children":"1.20"}],
+        ["$","span",null,{"children":"1.10"}]
+      ]}]]}]
+    ]}]
+    ["$","div","0-0",{"children":[
+      ["$","$L85",null,{"href":"/football/h2h/home-abc/away-def/#event:1X2;2",
+        "children":[["$","$Lbc",null,{"homeParticipant":"Home FC","awayParticipant":"Away FC"}],
+          ["$","$Lbb",null,{"date":"datet t1796156100-5-1-0-0"}]]}],
+      ["$","ul",null,{"children":[["$","li","2",{"children":[
+        ["$","div",null,{"children":"-44%"}],
+        ["$","span",null,{"children":"8.00"}],
+        ["$","span",null,{"children":"7.00"}]
+      ]}]]}]
+    ]}]
+    '''
+    candidates = parse_rsc_page(payload, "https://www.oddsportal.com/dropping-odds/")
+    assert [candidate.selection for candidate in candidates] == ["P1", "P2"]
+    assert candidates[0].opponent_opening_odds == 8.00
+    assert candidates[1].opponent_opening_odds == 1.20
