@@ -81,21 +81,31 @@ def _rsc_text_values(block):
 
 
 def parse_rsc_page(payload, page_url=BASE):
-    """Parse dropping outcomes and retain the opposite side's opening price."""
+    """Parse each OddsPortal dropping row as a ready-made signal.
+
+    OddsPortal already identifies the team/outcome whose odds dropped. Do not
+    require the opponent's price or reconstruct favorite/outsider logic here.
+    """
     source = payload or ""
     row_starts = [match.start() for match in RSC_ROW_END.finditer(source)]
-    events = {}
+    result = []
     rows_with_href = 0
     rows_with_teams = 0
     outcomes_with_odds = 0
     outcomes_with_drop = 0
+    skipped_second_half = 0
 
     for row_index, row_start in enumerate(row_starts):
         row_end = row_starts[row_index + 1] if row_index + 1 < len(row_starts) else len(source)
         block = source[row_start:row_end]
 
+        # The bot monitors the full-time 1X2 market, not half-time markets.
+        if re.search(r"2nd\\s+Half", block, re.IGNORECASE):
+            skipped_second_half += 1
+            continue
+
         href_match = re.search(
-            r'"href"\s*:\s*"([^"]*?/football/h2h/[^"]*)"', block
+            r'"href"\\s*:\\s*"([^"]*?/football/h2h/[^"]*)"', block
         )
         if not href_match:
             continue
@@ -103,33 +113,19 @@ def parse_rsc_page(payload, page_url=BASE):
 
         href = (
             href_match.group(1)
-            .replace(r"\u0026", "&")
-            .replace(r"\u002F", "/")
-            .replace(r"\/", "/")
+            .replace(r"\\u0026", "&")
+            .replace(r"\\u002F", "/")
+            .replace(r"\\/", "/")
         )
         match_url = urljoin(page_url, href)
-        event_key = hashlib.sha256(
-            match_url.split("#", 1)[0].encode("utf-8")
-        ).hexdigest()
-
-        home_match = re.search(r'"homeParticipant"\s*:\s*"([^"]+)"', block)
-        away_match = re.search(r'"awayParticipant"\s*:\s*"([^"]+)"', block)
+        home_match = re.search(r'"homeParticipant"\\s*:\\s*"([^"]+)"', block)
+        away_match = re.search(r'"awayParticipant"\\s*:\\s*"([^"]+)"', block)
         if not (home_match and away_match):
             continue
         rows_with_teams += 1
 
-        event = events.setdefault(event_key, {
-            "home": home_match.group(1).strip(),
-            "away": away_match.group(1).strip(),
-            "kickoff": "",
-            "url": match_url,
-            "outcomes": {},
-        })
-        kickoff_match = re.search(r'"date"\s*:\s*"([^"]+)"', block)
-        if kickoff_match and not event["kickoff"]:
-            event["kickoff"] = kickoff_match.group(1)
-
-        outcome_matches = list(re.finditer(r'\["\$","li","([12])",\{', block))
+        kickoff_match = re.search(r'"date"\\s*:\\s*"([^"]+)"', block)
+        outcome_matches = list(re.finditer(r'\\["\\$","li","([12])",\\{', block))
         for outcome_index, outcome_match in enumerate(outcome_matches):
             outcome_start = outcome_match.start()
             possible_ends = [
@@ -141,6 +137,9 @@ def parse_rsc_page(payload, page_url=BASE):
             outcome_end = min(possible_ends) if possible_ends else len(block)
             outcome = block[outcome_start:outcome_end]
 
+            drop_match = DROP.search(outcome)
+            if not drop_match:
+                continue
             visible_values = _rsc_text_values(outcome)
             odds_values = []
             for value in visible_values:
@@ -150,74 +149,32 @@ def parse_rsc_page(payload, page_url=BASE):
                 continue
 
             outcomes_with_odds += 1
-            drop_match = DROP.search(outcome)
+            outcomes_with_drop += 1
             selection = "P1" if outcome_match.group(1) == "1" else "P2"
-            parsed = {
-                "previous": odds_values[0],
-                "current": odds_values[1],
-                "drop": (
-                    -float(drop_match.group(1).replace(",", "."))
-                    if drop_match else None
-                ),
-            }
-            existing = event["outcomes"].get(selection)
-            # Prefer the actual dropping row if the same side appears more than once.
-            if existing is None or (
-                existing["drop"] is None and parsed["drop"] is not None
-            ):
-                event["outcomes"][selection] = parsed
-            if drop_match:
-                outcomes_with_drop += 1
-
-    result = []
-    events_with_both_sides = 0
-    events_missing_opponent = 0
-    filter_rejections = 0
-
-    for event in events.values():
-        outcomes = event["outcomes"]
-        if outcomes.get("P1") and outcomes.get("P2"):
-            events_with_both_sides += 1
-
-        for selection in ("P1", "P2"):
-            selected = outcomes.get(selection)
-            if not selected or selected["drop"] is None:
-                continue
-            opponent = outcomes.get("P2" if selection == "P1" else "P1")
-            opponent_opening = opponent["previous"] if opponent else 0.0
-            if opponent_opening <= 0:
-                events_missing_opponent += 1
-
             candidate = DropCandidate(
-                event_key=event_key_for_url(event["url"]),
-                home_team=event["home"],
-                away_team=event["away"],
+                event_key=event_key_for_url(match_url),
+                home_team=home_match.group(1).strip(),
+                away_team=away_match.group(1).strip(),
                 league="",
-                kickoff_text=event["kickoff"],
+                kickoff_text=kickoff_match.group(1) if kickoff_match else "",
                 selection=selection,
-                previous_odds=selected["previous"],
-                current_odds=selected["current"],
-                drop_percent=selected["drop"],
-                match_url=event["url"],
-                opponent_opening_odds=opponent_opening,
+                previous_odds=odds_values[0],
+                current_odds=odds_values[1],
+                drop_percent=-float(drop_match.group(1).replace(",", ".")),
+                match_url=match_url,
             )
             if keep_candidate(candidate):
                 result.append(candidate)
-            else:
-                filter_rejections += 1
 
     if not result:
         logging.info(
             "OddsPortal RSC parser diagnostics: row-blocks=%d, rows-with-href=%d, "
             "rows-with-teams=%d, outcomes-with-odds=%d, dropped-outcomes=%d, "
-            "unique-events=%d, events-with-both-sides=%d, "
-            "dropped-sides-missing-opponent=%d, filter-rejections=%d",
+            "skipped-second-half=%d",
             len(row_starts), rows_with_href, rows_with_teams, outcomes_with_odds,
-            outcomes_with_drop, len(events), events_with_both_sides,
-            events_missing_opponent, filter_rejections,
+            outcomes_with_drop, skipped_second_half,
         )
     return result
-
 
 def event_key_for_url(url):
     """Stable event identity shared by outcome rows with different URL fragments."""
