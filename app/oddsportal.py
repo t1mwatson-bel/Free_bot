@@ -2,6 +2,7 @@
 import hashlib
 import logging
 import re
+import time
 from urllib.parse import urljoin
 
 import requests
@@ -84,7 +85,7 @@ def parse_rsc_page(payload, page_url=BASE):
     """Parse OddsPortal Flight rows, joining the separate 1/X/2 blocks per event."""
     source = payload or ""
     href_pattern = re.compile(
-        r'"href"\\s*:\\s*"([^"]*?/football/h2h/[^"]*)"'
+        r'"href"\s*:\s*"([^"]*?/football/h2h/[^"]*)"'
     )
     href_matches = list(href_pattern.finditer(source))
     events = {}
@@ -103,8 +104,8 @@ def parse_rsc_page(payload, page_url=BASE):
         end = href_matches[index + 1].start() if index + 1 < len(href_matches) else len(source)
         block = source[href_match.start():end]
 
-        home_match = re.search(r'"homeParticipant"\\s*:\\s*"([^"]+)"', block)
-        away_match = re.search(r'"awayParticipant"\\s*:\\s*"([^"]+)"', block)
+        home_match = re.search(r'"homeParticipant"\s*:\s*"([^"]+)"', block)
+        away_match = re.search(r'"awayParticipant"\s*:\s*"([^"]+)"', block)
         if not (home_match and away_match):
             continue
 
@@ -115,11 +116,11 @@ def parse_rsc_page(payload, page_url=BASE):
             "url": match_url,
             "outcomes": {},
         })
-        kickoff_match = re.search(r'"date"\\s*:\\s*"([^"]+)"', block)
+        kickoff_match = re.search(r'"date"\s*:\s*"([^"]+)"', block)
         if kickoff_match and not event["kickoff"]:
             event["kickoff"] = kickoff_match.group(1)
 
-        outcome_starts = list(re.finditer(r'\\["\\$","li","([12])",\\{', block))
+        outcome_starts = list(re.finditer(r'\["\$","li","([12])",\{', block))
         for outcome_index, outcome_match in enumerate(outcome_starts):
             outcome_start = outcome_match.start()
             outcome_end = (
@@ -282,7 +283,28 @@ def fetch_candidates(url):
     except requests.RequestException as exc:
         logging.warning("OddsPortal warm-up failed: %s", exc)
 
-    response = session.get(page_url, timeout=TIMEOUT_SECONDS)
+    response = None
+    for attempt in range(1, 4):
+        try:
+            response = session.get(page_url, timeout=TIMEOUT_SECONDS)
+            break
+        except requests.exceptions.ConnectionError as exc:
+            if attempt == 3:
+                logging.error(
+                    "OddsPortal connection failed after %d attempts: %s",
+                    attempt,
+                    exc,
+                )
+                raise
+            delay = attempt * 3
+            logging.warning(
+                "OddsPortal connection attempt %d/3 failed; retrying in %d sec: %s",
+                attempt,
+                delay,
+                exc,
+            )
+            time.sleep(delay)
+
     logging.info(
         "OddsPortal HTTP status: %s; content-type=%s; final-url=%s",
         response.status_code,
