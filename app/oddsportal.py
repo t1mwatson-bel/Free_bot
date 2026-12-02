@@ -105,6 +105,26 @@ def parse_rsc_page(payload, page_url=BASE):
         kickoff_text = kickoff_match.group(1) if kickoff_match else ""
 
         outcome_starts = list(re.finditer(r'\["\$","li","([12])",\{', row))
+        opening_odds_by_selection = {}
+        for pre_index, pre_match in enumerate(outcome_starts):
+            pre_start = pre_match.start()
+            pre_end = (
+                outcome_starts[pre_index + 1].start()
+                if pre_index + 1 < len(outcome_starts)
+                else row.find('["$","li","bookies"', pre_start)
+            )
+            if pre_end < 0:
+                pre_end = len(row)
+            pre_values = []
+            for value in _rsc_text_values(row[pre_start:pre_end]):
+                if DROP.fullmatch(value.strip()):
+                    continue
+                pre_values.extend(_numbers(value))
+            if pre_values:
+                opening_odds_by_selection[
+                    "P1" if pre_match.group(1) == "1" else "P2"
+                ] = pre_values[0]
+
         for outcome_index, outcome_match in enumerate(outcome_starts):
             outcome_start = outcome_match.start()
             outcome_end = (
@@ -147,6 +167,9 @@ def parse_rsc_page(payload, page_url=BASE):
                 current_odds=odds_values[1],
                 drop_percent=-float(drop_match.group(1).replace(",", ".")),
                 match_url=match_url,
+                opponent_opening_odds=opening_odds_by_selection.get(
+                    "P2" if selection == "P1" else "P1", 0.0
+                ),
             )
             if keep_candidate(candidate):
                 result.append(candidate)
@@ -201,6 +224,12 @@ def parse_page(html, page_url=BASE):
             continue
         seen.add(event_key)
 
+        opening_by_selection = {}
+        for side, side_index in (("P1", 3), ("P2", 5)):
+            side_values = _numbers(cells[side_index].get_text(" ", strip=True))
+            if len(side_values) >= 2:
+                opening_by_selection[side] = side_values[0]
+
         for selection, index in (("P1", 3), ("P2", 5)):
             values = _numbers(cells[index].get_text(" ", strip=True))
             if len(values) < 2:
@@ -223,6 +252,9 @@ def parse_page(html, page_url=BASE):
                 current_odds=current_odds,
                 drop_percent=drop_percent,
                 match_url=match_url,
+                opponent_opening_odds=opening_by_selection.get(
+                    "P2" if selection == "P1" else "P1", 0.0
+                ),
             )
             if keep_candidate(candidate):
                 result.append(candidate)
