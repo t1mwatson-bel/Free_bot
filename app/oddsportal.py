@@ -84,18 +84,46 @@ def parse_rsc_page(payload, page_url=BASE):
     """Parse P1/P2 dropping-odds rows from OddsPortal's Next.js Flight payload."""
     result = []
     seen = set()
-    starts = [match.start() for match in RSC_ROW_END.finditer(payload or "")]
-    for index, start in enumerate(starts):
-        end = starts[index + 1] if index + 1 < len(starts) else len(payload)
-        row = payload[start:end]
+    source = payload or ""
 
-        href_match = re.search(r'"href"\s*:\s*"([^"]*?/football/h2h/[^"]*)"', row)
+    # A Flight event can contain nested divs that reuse the key "0-0".
+    # Splitting at every such div can cut the teams/date away from the odds
+    # cells. Instead, anchor blocks on unique h2h event URLs and use the
+    # nearest enclosing row start plus the next distinct event URL.
+    href_matches = list(re.finditer(
+        r'"href"\s*:\s*"([^"]*?/football/h2h/[^"]*)"', source
+    ))
+    event_links = []
+    event_link_keys = set()
+    for href_match in href_matches:
+        raw_href = href_match.group(1)
+        normalized_href = (
+            raw_href.replace(r"\\u0026", "&")
+            .replace(r"\\u002F", "/")
+            .replace(r"\\/", "/")
+        )
+        event_base = normalized_href.split("#", 1)[0]
+        if event_base in event_link_keys:
+            continue
+        event_link_keys.add(event_base)
+        event_links.append((href_match.start(), href_match, normalized_href))
+
+    row_starts = [match.start() for match in RSC_ROW_END.finditer(source)]
+    for index, (href_pos, href_match, normalized_href) in enumerate(event_links):
+        preceding_rows = [pos for pos in row_starts if pos <= href_pos]
+        start = preceding_rows[-1] if preceding_rows else href_pos
+        end = event_links[index + 1][0] if index + 1 < len(event_links) else len(source)
+        row = source[start:end]
+
+        href_match_in_row = re.search(r'"href"\s*:\s*"([^"]*?/football/h2h/[^"]*)"', row)
+        if href_match_in_row is None:
+            continue
         home_match = re.search(r'"homeParticipant"\s*:\s*"([^"]+)"', row)
         away_match = re.search(r'"awayParticipant"\s*:\s*"([^"]+)"', row)
         if not (href_match and home_match and away_match):
             continue
 
-        href = href_match.group(1).replace(r"\\u0026", "&").replace(r"\\u002F", "/")
+        href = normalized_href
         match_url = urljoin(page_url, href)
         event_key = hashlib.sha256(
             match_url.split("#", 1)[0].encode("utf-8")
