@@ -27,7 +27,7 @@ def _trend_graph(values) -> str:
 
 
 def format_signal_card(signal: dict) -> str:
-    """Build a clean subscriber-facing card without internal selection data."""
+    """Build a subscriber-facing signal card with a concealed odds-drop indicator."""
     status = signal.get("status", "pending")
     header = "🟢 <b>НОВЫЙ ПРОГНОЗ</b>"
     footer = "⏳ <i>Ожидает завершения матча</i>"
@@ -44,12 +44,23 @@ def format_signal_card(signal: dict) -> str:
             f"🏁 Итоговый счёт: <b>{escape(str(signal.get('final_score') or '—'))}</b>"
         )
 
+    previous_odds = float(signal.get("previous_odds") or 0)
+    current_odds = float(signal.get("current_odds") or 0)
+    change_percent = (
+        max(0.0, (previous_odds - current_odds) / previous_odds * 100)
+        if previous_odds > 0 and current_odds > 0
+        else 0.0
+    )
+    displayed_percent = int(round(change_percent))
+    filled_blocks = min(10, max(0, round(displayed_percent / 10)))
+    progress_bar = "🟩" * filled_blocks + "⬜" * (10 - filled_blocks)
+
     lines = [
         "⚽ <b>FOOTBALL INTELLIGENCE</b>",
         header,
         "",
         f"🏟 <b>{escape(str(signal.get('home_team', '')))}</b>",
-        f"      <i>против</i>",
+        "      <i>против</i>",
         f"🏟 <b>{escape(str(signal.get('away_team', '')))}</b>",
     ]
     if signal.get("league"):
@@ -66,6 +77,10 @@ def format_signal_card(signal: dict) -> str:
     lines.extend([
         "",
         "━━━━━━━━━━━━━━━━━━",
+        f"📈 <b>ВЕРОЯТНОСТЬ ГОЛА ВЫРОСЛА НА {displayed_percent}%</b>",
+        progress_bar,
+        "━━━━━━━━━━━━━━━━━━",
+        "",
         "🎯 <b>НАШ ПРОГНОЗ</b>",
         f"<b>{escape(str(signal.get('target_team', '')))} забьёт минимум 1 гол</b>",
         "━━━━━━━━━━━━━━━━━━",
