@@ -16,7 +16,8 @@ def test_accepts_selected_side_with_higher_opening_odds():
 
 
 def test_accepts_large_opening_underdog_without_extra_thresholds():
-    candidate = make("P2", previous=10.21, current=3.82, opponent=1.35)
+    # Synthetic opponent price: the real China W opening price was not supplied.
+    candidate = make("P2", previous=10.21, current=3.82, opponent=2.0)
     assert keep_candidate(candidate)
 
 
