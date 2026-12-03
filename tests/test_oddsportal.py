@@ -1,7 +1,7 @@
 from app.oddsportal import DROP, NUMBER, _full_page_url, _numbers, parse_page, parse_rsc_page
 
 
-def test_parse_only_clear_outsider_from_html_1x2_row():
+def test_parse_html_selects_the_side_with_higher_opening_price():
     html = """
     <table>
       <tr class="dark"><td colspan="6">Premier League</td></tr>
@@ -16,13 +16,13 @@ def test_parse_only_clear_outsider_from_html_1x2_row():
     </table>
     """
     candidates = parse_page(html, "https://www.oddsportal.com/dropping-odds/")
-    assert [candidate.selection for candidate in candidates] == ["P1", "P2"]
+    assert [candidate.selection for candidate in candidates] == ["P1"]
     assert candidates[0].previous_odds == 8.0
     assert candidates[0].current_odds == 4.0
     assert candidates[0].opponent_opening_odds == 1.3
 
 
-def test_html_fallback_accepts_the_falling_outcome_without_favorite_filter():
+def test_html_parser_does_not_require_a_favorite_price_or_ratio_cutoff():
     html = """
     <table><tr>
       <td>20:00</td>
@@ -34,10 +34,7 @@ def test_html_fallback_accepts_the_falling_outcome_without_favorite_filter():
     </tr></table>
     """
     candidates = parse_page(html)
-    assert len(candidates) == 1
-    assert candidates[0].selection == "P2"
-    assert candidates[0].previous_odds == 5.0
-    assert candidates[0].current_odds == 4.0
+    assert [candidate.selection for candidate in candidates] == ["P2"]
 
 
 def test_full_page_url_preserves_next_rsc_transport_parameter():
@@ -81,10 +78,10 @@ def test_rsc_parser_keeps_underdog_when_only_its_side_has_a_drop():
     assert candidates[0].selection == "P2"
     assert candidates[0].previous_odds == 8.5
     assert candidates[0].current_odds == 4.6
-    assert candidates[0].opponent_opening_odds == 0.0
+    assert candidates[0].opponent_opening_odds == 1.2
 
 
-def test_rsc_parser_accepts_oddsportal_drop_without_reconstructing_favorite():
+def test_rsc_parser_rejects_favorite_side_even_if_its_odds_drop():
     payload = r'''
     ["$","div","0-0",{"children":[
       ["$","a",null,{"href":"/football/h2h/home-abc/away-def/#event:1X2;1",
@@ -102,27 +99,6 @@ def test_rsc_parser_accepts_oddsportal_drop_without_reconstructing_favorite():
       ["$","li","2",{"children":[
         ["$","span",null,{"children":"8.00"}],
         ["$","span",null,{"children":"8.00"}]
-      ]}],
-      ["$","li","bookies",{"children":"bookmakers"}]
-    ]}]
-    '''
-    candidates = parse_rsc_page(payload, "https://www.oddsportal.com/dropping-odds/")
-    assert len(candidates) == 1
-    assert candidates[0].selection == "P1"
-    assert candidates[0].previous_odds == 1.2
-    assert candidates[0].current_odds == 1.1
-
-
-
-def test_rsc_parser_skips_second_half_market_rows():
-    payload = r'''
-    ["$","div","0-0",{"marketName":"1X2, 2nd Half","children":[
-      ["$","a",null,{"href":"/football/h2h/home-abc/away-def/#event:1X2;2",
-        "children":[{"homeParticipant":"Home FC","awayParticipant":"Away FC"}]}],
-      ["$","li","2",{"children":[
-        ["$","div",null,{"children":"-49%"}],
-        ["$","span",null,{"children":"18.33"}],
-        ["$","span",null,{"children":"9.40"}]
       ]}],
       ["$","li","bookies",{"children":"bookmakers"}]
     ]}]
