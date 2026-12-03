@@ -1,7 +1,7 @@
 from app.oddsportal import DROP, NUMBER, _full_page_url, _numbers, parse_page, parse_rsc_page
 
 
-def test_parse_only_clear_outsider_from_html_1x2_row():
+def test_parse_html_selects_the_side_with_higher_opening_price():
     html = """
     <table>
       <tr class="dark"><td colspan="6">Premier League</td></tr>
@@ -22,7 +22,7 @@ def test_parse_only_clear_outsider_from_html_1x2_row():
     assert candidates[0].opponent_opening_odds == 1.3
 
 
-def test_rejects_non_dropping_or_not_clear_outsider():
+def test_html_parser_does_not_require_a_favorite_price_or_ratio_cutoff():
     html = """
     <table><tr>
       <td>20:00</td>
@@ -33,7 +33,8 @@ def test_rejects_non_dropping_or_not_clear_outsider():
       <td><span>5.00</span><span>4.00</span></td>
     </tr></table>
     """
-    assert parse_page(html) == []
+    candidates = parse_page(html)
+    assert [candidate.selection for candidate in candidates] == ["P2"]
 
 
 def test_full_page_url_preserves_next_rsc_transport_parameter():
