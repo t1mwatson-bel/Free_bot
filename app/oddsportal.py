@@ -80,6 +80,28 @@ def _rsc_text_values(block):
     return re.findall(r'"children"\s*:\s*"([^"]*)"', block)
 
 
+def _extract_league(block, source, row_start):
+    """Read the competition label from RSC metadata or its nearest heading."""
+    for key in ("leagueName", "tournamentName", "competitionName", "categoryName"):
+        match = re.search(r'"' + key + r'"\s*:\s*"([^"]+)"', block, re.I)
+        if match:
+            return match.group(1).strip()
+    prefix = source[max(0, row_start - 12000):row_start]
+    values = _rsc_text_values(prefix)
+    markers = (
+        "league", "division", "group", "cup", "premier", "liga", "serie",
+        "ethniki", "national", "super", "bundesliga", "championship",
+        "mfl", "conference", "champions",
+    )
+    for value in reversed(values):
+        cleaned = " ".join(value.split())
+        lower = cleaned.casefold()
+        if 3 <= len(cleaned) <= 100 and any(marker in lower for marker in markers):
+            if not DROP.search(cleaned) and not re.search(r"\d{1,2}:\d{2}", cleaned):
+                return cleaned
+    return ""
+
+
 def parse_rsc_page(payload, page_url=BASE):
     """Parse dropping outcomes and retain the opposite side's opening price."""
     source = payload or ""
@@ -93,6 +115,8 @@ def parse_rsc_page(payload, page_url=BASE):
     for row_index, row_start in enumerate(row_starts):
         row_end = row_starts[row_index + 1] if row_index + 1 < len(row_starts) else len(source)
         block = source[row_start:row_end]
+        if re.search(r"(?:1st|2nd)\s+Half|first\s+half|second\s+half", block, re.I):
+            continue
 
         href_match = re.search(
             r'"href"\s*:\s*"([^"]*?/football/h2h/[^"]*)"', block
@@ -122,12 +146,15 @@ def parse_rsc_page(payload, page_url=BASE):
             "home": home_match.group(1).strip(),
             "away": away_match.group(1).strip(),
             "kickoff": "",
+            "league": _extract_league(block, source, row_start),
             "url": match_url,
             "outcomes": {},
         })
         kickoff_match = re.search(r'"date"\s*:\s*"([^"]+)"', block)
         if kickoff_match and not event["kickoff"]:
             event["kickoff"] = kickoff_match.group(1)
+        if not event["league"]:
+            event["league"] = _extract_league(block, source, row_start)
 
         outcome_matches = list(re.finditer(r'\["\$","li","([12])",\{', block))
         for outcome_index, outcome_match in enumerate(outcome_matches):
@@ -192,7 +219,7 @@ def parse_rsc_page(payload, page_url=BASE):
                 event_key=event_key_for_url(event["url"]),
                 home_team=event["home"],
                 away_team=event["away"],
-                league="",
+                league=event["league"],
                 kickoff_text=event["kickoff"],
                 selection=selection,
                 previous_odds=selected["previous"],
