@@ -88,7 +88,7 @@ def test_rsc_parser_rejects_favorite_side_even_if_its_odds_drop():
       ["$","a",null,{"href":"/football/h2h/home-abc/away-def/#event:1X2;1",
         "children":[{"homeParticipant":"Home FC","awayParticipant":"Away FC"}]}],
       ["$","li","1",{"children":[
-        ["$","div",null,{"children":"-10%"}],
+        ["$","div",null,{"children":"-45%"}],
         ["$","span",null,{"children":"1.20"}],
         ["$","span",null,{"children":"1.10"}]
       ]}],
@@ -117,6 +117,32 @@ def test_rsc_parser_skips_half_time_rows():
         ["$","div",null,{"children":"-46%"}],
         ["$","span",null,{"children":"8.50"}],
         ["$","span",null,{"children":"4.60"}]
+      ]}],
+      ["$","li","bookies",{"children":"bookmakers"}]
+    ]}]
+    '''
+    assert parse_rsc_page(payload, "https://www.oddsportal.com/dropping-odds/") == []
+
+
+
+def test_rsc_parser_excludes_womens_competitions():
+    payload = r'''
+    ["$","div","0-0",{"tournamentName":"Women's Super League","children":[
+      ["$","a",null,{"href":"/football/h2h/a-b/c-d/#event:1X2;1",
+        "children":[{"homeParticipant":"Women A","awayParticipant":"Women B"}]}],
+      ["$","li","1",{"children":[
+        ["$","div",null,{"children":"-45%"}],
+        ["$","span",null,{"children":"7.00"}],
+        ["$","span",null,{"children":"4.00"}]
+      ]}],
+      ["$","li","bookies",{"children":"bookmakers"}]
+    ]}]
+    ["$","div","0-0",{"tournamentName":"Women's Super League","children":[
+      ["$","a",null,{"href":"/football/h2h/a-b/c-d/#event:1X2;2",
+        "children":[{"homeParticipant":"Women A","awayParticipant":"Women B"}]}],
+      ["$","li","2",{"children":[
+        ["$","span",null,{"children":"1.50"}],
+        ["$","span",null,{"children":"1.40"}]
       ]}],
       ["$","li","bookies",{"children":"bookmakers"}]
     ]}]
