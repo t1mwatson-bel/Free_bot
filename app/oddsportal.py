@@ -29,7 +29,7 @@ HEADERS = {
 }
 NUMBER = re.compile(r"(?<![\w])\d+(?:[.,]\d+)?(?![\w])")
 DROP = re.compile(r"[-−]\s*(\d+(?:[.,]\d+)?)\s*%")
-RSC_ROW_END = re.compile(r'\["\\$","div","0-0",')
+RSC_ROW_END = re.compile(r'\["\$","div","0-0",')
 LEAGUE_KEYS = ("leagueName", "tournamentName", "competitionName", "categoryName")
 
 
@@ -115,10 +115,10 @@ def parse_rsc_page(payload, page_url=BASE):
         away = _decode_rsc_string(away_match.group(1)).strip()
 
         # Each OddsPortal RSC outcome is a separate <li> (1 or 2).
-        for outcome_match in re.finditer(r'\["\\$","li","([12])",\{', block):
+        for outcome_match in re.finditer(r'\["\$","li","([12])",\{', block):
             start = outcome_match.start()
             next_outcomes = [
-                m.start() for m in re.finditer(r'\["\\$","li","(?:[12]|bookies)",', block[start + 1:])
+                m.start() for m in re.finditer(r'\["\$","li","(?:[12]|bookies)",', block[start + 1:])
             ]
             end = start + 1 + min(next_outcomes) if next_outcomes else len(block)
             outcome = block[start:end]
