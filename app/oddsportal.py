@@ -127,13 +127,18 @@ def parse_rsc_page(payload, page_url=BASE):
             for value in _rsc_text_values(outcome):
                 if not DROP.fullmatch(value.strip()):
                     values.extend(_numbers(value))
-            if not drop_match or len(values) < 2:
+            # Keep both sides' opening prices, even when only one side has a
+            # dropping marker. The opposite price is required to identify the outsider.
+            if len(values) < 2:
                 continue
             selection = "P1" if outcome_match.group(1) == "1" else "P2"
             grouped[event_key][selection] = {
                 "previous": values[0],
                 "current": values[-1],
-                "drop": -float(drop_match.group(1).replace(",", ".")),
+                "drop": (
+                    -float(drop_match.group(1).replace(",", "."))
+                    if drop_match else 0.0
+                ),
                 "url": match_url,
             }
             meta[event_key] = {
@@ -154,6 +159,8 @@ def parse_rsc_page(payload, page_url=BASE):
         info = meta[event_key]
         for selection in ("P1", "P2"):
             item = outcomes[selection]
+            if item["drop"] == 0:
+                continue
             opponent = outcomes["P2" if selection == "P1" else "P1"]
             candidate = DropCandidate(
                 event_key=event_key,
