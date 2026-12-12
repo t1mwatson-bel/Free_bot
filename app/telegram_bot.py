@@ -68,6 +68,14 @@ def format_signal_card(signal: dict) -> str:
         "━━━━━━━━━━━━━━━━━━",
         "🎯 <b>НАШ ПРОГНОЗ</b>",
         f"<b>{escape(str(signal.get('target_team', '')))} забьёт минимум 1 гол</b>",
+    ])
+    probability = float(signal.get("goal_probability") or 0)
+    if probability > 0:
+        lines.extend([
+            "",
+            f"📊 <b>Расчётная оценка гола: {probability:.1f}%</b>",
+        ])
+    lines.extend([
         "━━━━━━━━━━━━━━━━━━",
         "",
         footer,
