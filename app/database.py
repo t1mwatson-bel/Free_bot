@@ -34,6 +34,10 @@ CREATE TABLE IF NOT EXISTS signals (
     match_url TEXT NOT NULL DEFAULT '',
     previous_odds REAL NOT NULL DEFAULT 0,
     current_odds REAL NOT NULL DEFAULT 0,
+    drop_percent REAL NOT NULL DEFAULT 0,
+    opponent_opening_odds REAL NOT NULL DEFAULT 0,
+    goal_probability REAL NOT NULL DEFAULT 0,
+    favorite_team TEXT NOT NULL DEFAULT '',
     sent_at TEXT,
     telegram_chat_id TEXT,
     telegram_message_id INTEGER,
@@ -69,6 +73,10 @@ class Database:
                 "match_url": "TEXT NOT NULL DEFAULT ''",
                 "previous_odds": "REAL NOT NULL DEFAULT 0",
                 "current_odds": "REAL NOT NULL DEFAULT 0",
+                "drop_percent": "REAL NOT NULL DEFAULT 0",
+                "opponent_opening_odds": "REAL NOT NULL DEFAULT 0",
+                "goal_probability": "REAL NOT NULL DEFAULT 0",
+                "favorite_team": "TEXT NOT NULL DEFAULT ''",
                 "sent_at": "TEXT",
                 "telegram_chat_id": "TEXT",
                 "telegram_message_id": "INTEGER",
@@ -104,8 +112,9 @@ class Database:
                 INSERT OR IGNORE INTO signals
                     (event_key, home_team, away_team, selection, target_team,
                      status, created_at, league, kickoff_text, match_url,
-                     previous_odds, current_odds)
-                VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)
+                     previous_odds, current_odds, drop_percent,
+                     opponent_opening_odds, goal_probability, favorite_team)
+                VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     candidate.event_key,
@@ -119,9 +128,32 @@ class Database:
                     candidate.match_url,
                     candidate.previous_odds,
                     candidate.current_odds,
+                    candidate.drop_percent,
+                    candidate.opponent_opening_odds,
+                    candidate.goal_probability,
+                    candidate.favorite_team,
                 ),
             )
-            return cursor.lastrowid if cursor.rowcount == 1 else None
+            if cursor.rowcount == 1:
+                return cursor.lastrowid
+            # Refresh only an unsent pending signal; preserve published history.
+            con.execute(
+                """
+                UPDATE signals SET
+                    home_team=?, away_team=?, target_team=?, league=?, kickoff_text=?,
+                    match_url=?, previous_odds=?, current_odds=?, drop_percent=?,
+                    opponent_opening_odds=?, goal_probability=?, favorite_team=?
+                WHERE event_key=? AND selection=? AND sent_at IS NULL AND status='pending'
+                """,
+                (
+                    candidate.home_team, candidate.away_team, candidate.target_team,
+                    candidate.league, candidate.kickoff_text, candidate.match_url,
+                    candidate.previous_odds, candidate.current_odds, candidate.drop_percent,
+                    candidate.opponent_opening_odds, candidate.goal_probability,
+                    candidate.favorite_team, candidate.event_key, candidate.selection,
+                ),
+            )
+            return None
 
     def get_unsent_signals(self, limit: int = 100):
         with self.connect() as con:
