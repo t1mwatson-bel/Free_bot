@@ -44,15 +44,17 @@ def format_signal_card(signal: dict) -> str:
             f"🏁 Итоговый счёт: <b>{escape(str(signal.get('final_score') or '—'))}</b>"
         )
 
-    previous_odds = float(signal.get("previous_odds") or 0)
-    current_odds = float(signal.get("current_odds") or 0)
-    change_percent = (
-        max(0.0, (previous_odds - current_odds) / previous_odds * 100)
-        if previous_odds > 0 and current_odds > 0
-        else 0.0
-    )
-    displayed_percent = int(round(change_percent))
-    filled_blocks = min(10, max(0, round(displayed_percent / 10)))
+    drop_percent = abs(float(signal.get("drop_percent") or 0))
+    if drop_percent == 0:
+        previous_odds = float(signal.get("previous_odds") or 0)
+        current_odds = float(signal.get("current_odds") or 0)
+        if previous_odds > 0 and current_odds > 0:
+            drop_percent = max(0.0, (previous_odds - current_odds) / previous_odds * 100)
+    probability = float(signal.get("goal_probability") or 0)
+    if probability <= 0 and drop_percent > 0:
+        intensity = min(90.0, max(35.0, drop_percent))
+        probability = round(65.0 + (intensity - 35.0) * (15.0 / 55.0), 1)
+    filled_blocks = min(10, max(0, round(probability / 10)))
     progress_bar = "🟩" * filled_blocks + "⬜" * (10 - filled_blocks)
 
     lines = [
@@ -77,7 +79,7 @@ def format_signal_card(signal: dict) -> str:
     lines.extend([
         "",
         "━━━━━━━━━━━━━━━━━━",
-        f"📈 <b>ВЕРОЯТНОСТЬ ГОЛА ВЫРОСЛА НА {displayed_percent}%</b>",
+        f"📊 <b>ОЦЕНКА ВЕРОЯТНОСТИ ГОЛА: {probability:.1f}%</b>",
         progress_bar,
         "━━━━━━━━━━━━━━━━━━",
         "",
