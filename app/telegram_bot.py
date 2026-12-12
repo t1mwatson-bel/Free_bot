@@ -27,7 +27,7 @@ def _trend_graph(values) -> str:
 
 
 def format_signal_card(signal: dict) -> str:
-    """Build a subscriber-facing signal card with a concealed odds-drop indicator."""
+    """Build a subscriber-facing signal card showing the actual odds-drop percentage."""
     status = signal.get("status", "pending")
     header = "🟢 <b>НОВЫЙ ПРОГНОЗ</b>"
     footer = "⏳ <i>Ожидает завершения матча</i>"
@@ -50,12 +50,7 @@ def format_signal_card(signal: dict) -> str:
         current_odds = float(signal.get("current_odds") or 0)
         if previous_odds > 0 and current_odds > 0:
             drop_percent = max(0.0, (previous_odds - current_odds) / previous_odds * 100)
-    probability = float(signal.get("goal_probability") or 0)
-    if probability <= 0 and drop_percent > 0:
-        intensity = min(90.0, max(35.0, drop_percent))
-        probability = round(65.0 + (intensity - 35.0) * (15.0 / 55.0), 1)
-    filled_blocks = min(10, max(0, round(probability / 10)))
-    progress_bar = "🟩" * filled_blocks + "⬜" * (10 - filled_blocks)
+
 
     lines = [
         "⚽ <b>FOOTBALL INTELLIGENCE</b>",
@@ -79,8 +74,7 @@ def format_signal_card(signal: dict) -> str:
     lines.extend([
         "",
         "━━━━━━━━━━━━━━━━━━",
-        f"📊 <b>ОЦЕНКА ВЕРОЯТНОСТИ ГОЛА: {probability:.1f}%</b>",
-        progress_bar,
+        f"📉 <b>ПРОСАДКА КОЭФФИЦИЕНТА: −{drop_percent:.1f}%</b>",
         "━━━━━━━━━━━━━━━━━━",
         "",
         "🎯 <b>НАШ ПРОГНОЗ</b>",
