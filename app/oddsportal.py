@@ -1,7 +1,9 @@
 """HTTP-only OddsPortal reader for Bothost (no browser runtime)."""
 import hashlib
+import json
 import logging
 import re
+from collections import defaultdict
 from urllib.parse import urljoin
 
 import requests
@@ -25,9 +27,10 @@ HEADERS = {
     "Sec-Fetch-Mode": "cors",
     "Sec-Fetch-Site": "same-origin",
 }
-
 NUMBER = re.compile(r"(?<![\w])\d+(?:[.,]\d+)?(?![\w])")
 DROP = re.compile(r"[-−]\s*(\d+(?:[.,]\d+)?)\s*%")
+RSC_ROW_END = re.compile(r'\["\\$","div","0-0",')
+LEAGUE_KEYS = ("leagueName", "tournamentName", "competitionName", "categoryName")
 
 
 def _numbers(text):
@@ -37,345 +40,242 @@ def _numbers(text):
     ]
 
 
-def _row_for(link):
-    """Locate a compact event row in table- or div-based page layouts."""
-    fallback = link.parent
-    for parent in link.parents:
-        name = getattr(parent, "name", None)
-        if name in ("tr", "article", "li"):
-            return parent
-        if name == "div":
-            classes = " ".join(parent.get("class", [])).lower()
-            text = parent.get_text(" ", strip=True)
-            if any(token in classes for token in ("eventrow", "event-row", "odds-row")):
-                return parent
-            if DROP.search(text) and len(NUMBER.findall(text)) >= 5:
-                return parent
-    return fallback
-
-
-def _cells(row):
-    cells = row.select("td, [role=cell]")
-    if cells:
-        return cells
-    direct = row.find_all(["div", "span"], recursive=False)
-    if len(direct) >= 6:
-        return direct
-    marked = row.select(
-        '[class*="cell"], [class*="Cell"], [class*="odds"], [class*="Odds"]'
-    )
-    return marked if len(marked) >= 6 else direct
-
-
-
-# Next.js Flight serializes the visible dropping-odds rows as component arrays.
-# Each event row starts with a keyed div ("0-0") and contains its own event link,
-# participant names, and outcome <li> blocks ("1", "2", or "X").
-RSC_ROW_START = '["$","div","0-0",'
-RSC_ROW_END = re.compile(r'\["\$","div","0-0",')
+def _decode_rsc_string(value):
+    try:
+        return json.loads('"' + value + '"')
+    except (ValueError, TypeError):
+        return value.replace(r"\u0026", "&").replace(r"\u002F", "/").replace(r"\/", "/")
 
 
 def _rsc_text_values(block):
-    """Return user-visible string children from one serialized RSC component."""
-    return re.findall(r'"children"\s*:\s*"([^"]*)"', block)
+    return [_decode_rsc_string(v) for v in re.findall(r'"children"\s*:\s*"((?:\\.|[^"\\])*)"', block)]
 
 
-def parse_rsc_page(payload, page_url=BASE):
-    """Parse each OddsPortal dropping row as a ready-made signal."""
-    source = payload or ""
-    row_starts = [match.start() for match in RSC_ROW_END.finditer(source)]
-    result = []
-    skipped_second_half = 0
+def _extract_league(block, source, row_start):
+    for key in LEAGUE_KEYS:
+        match = re.search(r'"' + key + r'"\s*:\s*"((?:\\.|[^"\\])*)"', block, re.I)
+        if match:
+            return _decode_rsc_string(match.group(1)).strip()
+    # League headings are serialized before the event rows. Select the nearest
+    # preceding heading-like text node, not arbitrary team/odds labels.
+    prefix = source[max(0, row_start - 16000):row_start]
+    values = _rsc_text_values(prefix)
+    markers = (
+        "league", "division", "group", "cup", "premier", "liga", "serie",
+        "ethniki", "national", "super", "bundesliga", "championship",
+        "mfl", "conference", "champions",
+    )
+    for value in reversed(values):
+        cleaned = " ".join(value.split())
+        lower = cleaned.casefold()
+        if 3 <= len(cleaned) <= 100 and any(marker in lower for marker in markers):
+            if not DROP.search(cleaned) and not re.search(r"\d{1,2}:\d{2}", cleaned):
+                return cleaned
+    return ""
 
-    for row_index, row_start in enumerate(row_starts):
-        row_end = row_starts[row_index + 1] if row_index + 1 < len(row_starts) else len(source)
-        block = source[row_start:row_end]
-
-        # Monitor full-time 1X2 only; never mix the separate 2nd-half market.
-        if re.search(r"2nd\s+Half", block, re.IGNORECASE):
-            skipped_second_half += 1
-            continue
-
-        href_match = re.search(r'"href"\s*:\s*"([^"]*?/football/h2h/[^"]*)"', block)
-        home_match = re.search(r'"homeParticipant"\s*:\s*"([^"]+)"', block)
-        away_match = re.search(r'"awayParticipant"\s*:\s*"([^"]+)"', block)
-        if not (href_match and home_match and away_match):
-            continue
-
-        href = (
-            href_match.group(1)
-            .replace(r"\u0026", "&")
-            .replace(r"\u002F", "/")
-            .replace(r"\/", "/")
-        )
-        match_url = urljoin(page_url, href)
-        kickoff_match = re.search(r'"date"\s*:\s*"([^"]+)"', block)
-
-        outcome_matches = list(re.finditer(r'\["\$","li","([12])",\{', block))
-        for outcome_index, outcome_match in enumerate(outcome_matches):
-            outcome_start = outcome_match.start()
-            possible_ends = [
-                item.start() for item in outcome_matches[outcome_index + 1:]
-            ]
-            bookies_pos = block.find('["$","li","bookies"', outcome_start)
-            if bookies_pos >= 0:
-                possible_ends.append(bookies_pos)
-            outcome_end = min(possible_ends) if possible_ends else len(block)
-            outcome = block[outcome_start:outcome_end]
-
-            drop_match = DROP.search(outcome)
-            if not drop_match:
-                continue
-            odds_values = []
-            for value in _rsc_text_values(outcome):
-                if not DROP.fullmatch(value.strip()):
-                    odds_values.extend(_numbers(value))
-            if len(odds_values) < 2:
-                continue
-
-            selection = "P1" if outcome_match.group(1) == "1" else "P2"
-            candidate = DropCandidate(
-                event_key=event_key_for_url(match_url),
-                home_team=home_match.group(1).strip(),
-                away_team=away_match.group(1).strip(),
-                league="",
-                kickoff_text=kickoff_match.group(1) if kickoff_match else "",
-                selection=selection,
-                previous_odds=odds_values[0],
-                current_odds=odds_values[1],
-                drop_percent=-float(drop_match.group(1).replace(",", ".")),
-                match_url=match_url,
-            )
-            if keep_candidate(candidate):
-                result.append(candidate)
-
-    if not result:
-        logging.info(
-            "OddsPortal RSC parser diagnostics: row-blocks=%d, "
-            "skipped-second-half=%d",
-            len(row_starts), skipped_second_half,
-        )
-    return result
 
 def event_key_for_url(url):
     """Stable event identity shared by outcome rows with different URL fragments."""
     return hashlib.sha256(url.split("#", 1)[0].encode("utf-8")).hexdigest()
 
 
-def parse_page(html, page_url=BASE):
-    """Parse only football 1X2 rows; extract Home (P1) and Away (P2)."""
-    soup = BeautifulSoup(html, "html.parser")
-    result = []
-    league = ""
-    seen = set()
+def _is_non_full_time_market(block):
+    return bool(re.search(r"(?:1st|2nd)\s+Half|first\s+half|second\s+half", block, re.I))
 
-    for link in soup.select('a[href*="/football/"]'):
-        row = _row_for(link)
-        row_text = row.get_text(" ", strip=True)
-        classes = " ".join(row.get("class", [])).lower()
-        if "league" in classes or "header" in classes or "dark" in classes:
-            league = row_text
-            continue
-        for previous in row.find_all_previous("tr"):
-            previous_classes = " ".join(previous.get("class", [])).lower()
-            if (
-                "league" in previous_classes
-                or "header" in previous_classes
-                or "dark" in previous_classes
-                or previous.select_one("[colspan]")
-            ):
-                league = previous.get_text(" ", strip=True)
-                break
 
-        cells = _cells(row)
-        if len(cells) < 6:
+def parse_rsc_page(payload, page_url=BASE):
+    """Parse RSC rows, pair both 1X2 prices, then retain only the dropping outsider."""
+    source = payload or ""
+    row_starts = [match.start() for match in RSC_ROW_END.finditer(source)]
+    grouped = defaultdict(dict)
+    meta = {}
+    skipped_half = 0
+    malformed = 0
+
+    for index, row_start in enumerate(row_starts):
+        row_end = row_starts[index + 1] if index + 1 < len(row_starts) else len(source)
+        block = source[row_start:row_end]
+        if _is_non_full_time_market(block):
+            skipped_half += 1
             continue
 
-        teams = link.get_text(" ", strip=True)
-        if " - " not in teams:
+        href_match = re.search(r'"href"\s*:\s*"([^"]*?/football/h2h/[^"]*)"', block)
+        home_match = re.search(r'"homeParticipant"\s*:\s*"((?:\\.|[^"\\])*)"', block)
+        away_match = re.search(r'"awayParticipant"\s*:\s*"((?:\\.|[^"\\])*)"', block)
+        if not (href_match and home_match and away_match):
+            malformed += 1
             continue
-        home, away = (part.strip() for part in teams.split(" - ", 1))
 
-        drop_match = DROP.search(cells[2].get_text(" ", strip=True))
-        if not drop_match:
-            continue
-        drop_percent = -float(drop_match.group(1).replace(",", "."))
-
-        href = link.get("href", "")
+        href = _decode_rsc_string(href_match.group(1))
         match_url = urljoin(page_url, href)
-        event_key = hashlib.sha256(
-            match_url.split("#", 1)[0].encode("utf-8")
-        ).hexdigest()
-        if event_key in seen:
-            continue
-        seen.add(event_key)
+        event_key = event_key_for_url(match_url)
+        kickoff_match = re.search(r'"date"\s*:\s*"((?:\\.|[^"\\])*)"', block)
+        league = _extract_league(block, source, row_start)
+        home = _decode_rsc_string(home_match.group(1)).strip()
+        away = _decode_rsc_string(away_match.group(1)).strip()
 
-        opening_by_selection = {}
-        for side, side_index in (("P1", 3), ("P2", 5)):
-            side_values = _numbers(cells[side_index].get_text(" ", strip=True))
-            if len(side_values) >= 2:
-                opening_by_selection[side] = side_values[0]
-
-        for selection, index in (("P1", 3), ("P2", 5)):
-            values = _numbers(cells[index].get_text(" ", strip=True))
-            if len(values) < 2:
-                values = []
-                for node in cells[index].find_all(["span", "div"]):
-                    values.extend(_numbers(node.get_text(" ", strip=True)))
-                values = list(dict.fromkeys(values))
-            if len(values) < 2:
+        # Each OddsPortal RSC outcome is a separate <li> (1 or 2).
+        for outcome_match in re.finditer(r'\["\\$","li","([12])",\{', block):
+            start = outcome_match.start()
+            next_outcomes = [
+                m.start() for m in re.finditer(r'\["\\$","li","(?:[12]|bookies)",', block[start + 1:])
+            ]
+            end = start + 1 + min(next_outcomes) if next_outcomes else len(block)
+            outcome = block[start:end]
+            drop_match = DROP.search(outcome)
+            values = []
+            for value in _rsc_text_values(outcome):
+                if not DROP.fullmatch(value.strip()):
+                    values.extend(_numbers(value))
+            if not drop_match or len(values) < 2:
                 continue
+            selection = "P1" if outcome_match.group(1) == "1" else "P2"
+            grouped[event_key][selection] = {
+                "previous": values[0],
+                "current": values[-1],
+                "drop": -float(drop_match.group(1).replace(",", ".")),
+                "url": match_url,
+            }
+            meta[event_key] = {
+                "home": home,
+                "away": away,
+                "league": league,
+                "kickoff": _decode_rsc_string(kickoff_match.group(1)) if kickoff_match else "",
+                "url": match_url,
+            }
 
-            previous_odds, current_odds = values[0], values[-1]
+    result = []
+    rejected_unpaired = 0
+    rejected_filter = 0
+    for event_key, outcomes in grouped.items():
+        if "P1" not in outcomes or "P2" not in outcomes:
+            rejected_unpaired += 1
+            continue
+        info = meta[event_key]
+        for selection in ("P1", "P2"):
+            item = outcomes[selection]
+            opponent = outcomes["P2" if selection == "P1" else "P1"]
             candidate = DropCandidate(
                 event_key=event_key,
-                home_team=home,
-                away_team=away,
-                league=league,
-                kickoff_text=cells[0].get_text(" ", strip=True),
+                home_team=info["home"],
+                away_team=info["away"],
+                league=info["league"],
+                kickoff_text=info["kickoff"],
                 selection=selection,
-                previous_odds=previous_odds,
-                current_odds=current_odds,
-                drop_percent=drop_percent,
-                match_url=match_url,
-                opponent_opening_odds=opening_by_selection.get(
-                    "P2" if selection == "P1" else "P1", 0.0
-                ),
+                previous_odds=item["previous"],
+                current_odds=item["current"],
+                drop_percent=item["drop"],
+                match_url=item["url"],
+                opponent_opening_odds=opponent["previous"],
             )
             if keep_candidate(candidate):
                 result.append(candidate)
+            elif MIN_DROP_OR_OUTSIDER_REJECT(candidate):
+                rejected_filter += 1
 
+    logging.info(
+        "OddsPortal RSC parse: row-blocks=%d, events=%d, accepted-outsiders=%d, "
+        "unpaired-events=%d, rejected-by-selection-filter=%d, skipped-half=%d, malformed=%d",
+        len(row_starts), len(grouped), len(result), rejected_unpaired,
+        rejected_filter, skipped_half, malformed,
+    )
+    return result
+
+
+def MIN_DROP_OR_OUTSIDER_REJECT(candidate):
+    """Used only for diagnostics; never changes the filtering decision."""
+    from .filters import MIN_DROP_PERCENT, MAX_DROP_PERCENT, MIN_OUTSIDER_FAVORITE_RATIO
+    drop = abs(candidate.drop_percent)
+    return (
+        not (MIN_DROP_PERCENT <= drop <= MAX_DROP_PERCENT)
+        or candidate.opponent_opening_odds <= 1
+        or candidate.previous_odds / max(candidate.opponent_opening_odds, 0.0001)
+            < MIN_OUTSIDER_FAVORITE_RATIO
+    )
+
+
+def parse_page(html, page_url=BASE):
+    """HTML fallback for table-based OddsPortal responses."""
+    soup = BeautifulSoup(html, "html.parser")
+    result = []
+    league = ""
+    for link in soup.select('a[href*="/football/h2h/"]'):
+        row = link
+        for parent in link.parents:
+            if getattr(parent, "name", None) in ("tr", "article", "li"):
+                row = parent
+                break
+        cells = row.select("td, [role=cell]")
+        if len(cells) < 6:
+            continue
+        team_text = link.get_text(" ", strip=True)
+        if " - " not in team_text:
+            continue
+        home, away = (part.strip() for part in team_text.split(" - ", 1))
+        drop_match = DROP.search(row.get_text(" ", strip=True))
+        if not drop_match:
+            continue
+        values_by_side = {}
+        for selection, cell_index in (("P1", 3), ("P2", 5)):
+            values = _numbers(cells[cell_index].get_text(" ", strip=True))
+            if len(values) >= 2:
+                values_by_side[selection] = values
+        href = urljoin(page_url, link.get("href", ""))
+        event_key = event_key_for_url(href)
+        kickoff = cells[0].get_text(" ", strip=True)
+        for selection, values in values_by_side.items():
+            opponent = values_by_side.get("P2" if selection == "P1" else "P1")
+            if not opponent:
+                continue
+            candidate = DropCandidate(
+                event_key, home, away, league, kickoff, selection,
+                values[0], values[-1],
+                -float(drop_match.group(1).replace(",", ".")), href,
+                opponent_opening_odds=opponent[0],
+            )
+            if keep_candidate(candidate):
+                result.append(candidate)
     return result
 
 
 def _full_page_url(url):
-    """Keep the supplied URL intact: _rsc identifies the requested Next.js RSC payload."""
     return url
 
 
 def fetch_candidates(url):
-    """Fetch the OddsPortal Next.js RSC endpoint using its transport header."""
-    page_url = _full_page_url(url)
+    """Fetch OddsPortal's Next.js RSC endpoint and parse full-time 1X2 drops."""
     session = requests.Session()
     session.headers.update(HEADERS)
-
     try:
         warmup = session.get(BASE + "/", timeout=TIMEOUT_SECONDS)
         logging.info(
             "OddsPortal warm-up: HTTP %s, content-type=%s, cookies=%s",
-            warmup.status_code,
-            warmup.headers.get("Content-Type", "unknown"),
+            warmup.status_code, warmup.headers.get("Content-Type", "unknown"),
             len(session.cookies),
         )
     except requests.RequestException as exc:
         logging.warning("OddsPortal warm-up failed: %s", exc)
 
-    response = session.get(page_url, timeout=TIMEOUT_SECONDS)
+    response = session.get(_full_page_url(url), timeout=TIMEOUT_SECONDS)
     logging.info(
         "OddsPortal HTTP status: %s; content-type=%s; final-url=%s",
-        response.status_code,
-        response.headers.get("Content-Type", "unknown"),
-        response.url,
+        response.status_code, response.headers.get("Content-Type", "unknown"), response.url,
     )
     response.raise_for_status()
-
     content_type = response.headers.get("Content-Type", "").lower()
     is_rsc = "text/x-component" in content_type
     is_html = "html" in content_type or response.text.lstrip().startswith("<")
     if not is_rsc and not is_html:
-        preview = response.text[:240].replace("\\n", " ")
-        raise RuntimeError(
-            f"OddsPortal returned an unsupported response "
-            f"(content type: {content_type or 'unknown'}; preview: {preview!r})"
-        )
-
-    html = response.text
-    lowered = html.lower()
-
-    # Challenge words can legitimately occur inside Next.js Flight/RSC data
-    # (for example in serialized page modules or content). Only inspect an
-    # HTML document for these markers; a valid text/x-component response is
-    # not a challenge merely because one marker string appears somewhere.
-    challenge_markers = (
-        "captcha",
-        "verify you are human",
-        "access denied",
-        "cloudflare ray id",
-    )
-    if is_html and any(marker in lowered for marker in challenge_markers):
-        preview = " ".join(html[:1000].split())
-        logging.error(
-            "OddsPortal challenge details: content-type=%s, bytes=%d, "
-            "server=%s, cf-ray=%s, preview=%s",
-            content_type or "unknown",
-            len(html),
-            response.headers.get("Server", "unknown"),
-            response.headers.get("CF-Ray", "none"),
-            preview,
-        )
-        raise RuntimeError(
-            "OddsPortal anti-bot HTML page received even after cookie warm-up; "
-            "see 'challenge details' immediately above"
-        )
-
-    candidates = parse_rsc_page(html, response.url) if is_rsc else parse_page(html, response.url)
+        raise RuntimeError(f"OddsPortal returned unsupported content type: {content_type or 'unknown'}")
+    if is_html and any(marker in response.text.lower() for marker in (
+        "captcha", "verify you are human", "access denied", "cloudflare ray id"
+    )):
+        raise RuntimeError("OddsPortal anti-bot HTML page received after cookie warm-up")
+    candidates = parse_rsc_page(response.text, response.url) if is_rsc else parse_page(response.text, response.url)
     if not candidates:
-        # RSC contains the site's global navigation before the actual page
-        # payload. Log unique football hrefs and data-key contexts rather than
-        # only the first "/football/" strings, which are usually menu entries.
-        href_values = re.findall(
-            r'"href"\s*:\s*"([^"]*?/football/[^"]*)"', html
-        )
-        football_hrefs = list(dict.fromkeys(href_values))
-        matchish_hrefs = [
-            href for href in football_hrefs
-            if len([part for part in href.split("/") if part]) >= 4
-        ][:30]
-
-        key_patterns = (
-            r'"(?:odds|drop|percentage|movement|previous|opening|initial|current)[^"]*"',
-            r'"(?:home|away|homeTeam|awayTeam|participant)[^"]*"',
-        )
-        data_samples = []
-        for pattern in key_patterns:
-            for match in list(re.finditer(pattern, html, re.IGNORECASE))[:8]:
-                pos = match.start()
-                data_samples.append(
-                    " ".join(html[max(0, pos - 180):pos + 520].split())
-                )
-
-        # Capture the actual event records and odds widgets. The first
-        # generic /football/ hits belong to navigation; these contexts are
-        # anchored to real h2h event URLs and negative percentage values.
-        event_contexts = []
-        for href in matchish_hrefs[:5]:
-            pos = html.find(href)
-            if pos >= 0:
-                event_contexts.append(
-                    " ".join(html[max(0, pos - 500):pos + 1800].split())
-                )
-
-        drop_contexts = []
-        for match in list(DROP.finditer(html))[:12]:
-            pos = match.start()
-            drop_contexts.append(
-                " ".join(html[max(0, pos - 900):pos + 700].split())
-            )
-
-        tail = " ".join(html[-2200:].split())
         logging.warning(
-            "OddsPortal %s response received (%d bytes), but no valid P1/P2 rows "
-            "were parsed. football-hrefs=%d matchish-hrefs=%r "
-            "drop-markers=%d event-contexts=%r drop-contexts=%r "
-            "data-samples=%r payload-tail=%r",
-            "RSC" if is_rsc else "HTML",
-            len(html),
-            len(football_hrefs),
-            matchish_hrefs,
-            len(DROP.findall(html)),
-            event_contexts,
-            drop_contexts,
-            data_samples[:12],
-            tail,
+            "OddsPortal returned %s bytes but no eligible outsider 1X2 candidates; "
+            "inspect raw RSC structure and league metadata before changing filters",
+            len(response.text),
         )
     return candidates
