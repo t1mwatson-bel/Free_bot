@@ -8,7 +8,7 @@ def test_parse_html_selects_the_side_with_higher_opening_price():
       <tr>
         <td>20:00</td>
         <td><a href="/football/england/team-a-team-b/abc123/">Team A - Team B</a></td>
-        <td>-25%</td>
+        <td>-45%</td>
         <td><span>8.00</span><span>4.00</span></td>
         <td><span>3.20</span><span>3.10</span></td>
         <td><span>1.30</span><span>1.25</span></td>
@@ -27,7 +27,7 @@ def test_html_parser_does_not_require_a_favorite_price_or_ratio_cutoff():
     <table><tr>
       <td>20:00</td>
       <td><a href="/football/england/team-a-team-b/abc123/">Team A - Team B</a></td>
-      <td>-25%</td>
+      <td>-45%</td>
       <td><span>3.00</span><span>4.00</span></td>
       <td>draw</td>
       <td><span>5.00</span><span>4.00</span></td>
@@ -51,7 +51,7 @@ def test_numeric_patterns_parse_odds_and_drop_percentages():
 
 def test_rsc_parser_keeps_underdog_when_only_its_side_has_a_drop():
     payload = r'''
-    ["$","div","0-0",{"children":[
+    ["$","div","0-0",{"tournamentName":"Gamma Ethniki - Group 6","children":[
       ["$","a",null,{"href":"/football/h2h/home-abc/away-def/#event:1X2;1",
         "children":[{"homeParticipant":"Home FC","awayParticipant":"Away FC",
         "date":"datet t1796156100-5-1-0-0"}]}],
@@ -79,6 +79,7 @@ def test_rsc_parser_keeps_underdog_when_only_its_side_has_a_drop():
     assert candidates[0].previous_odds == 8.5
     assert candidates[0].current_odds == 4.6
     assert candidates[0].opponent_opening_odds == 1.2
+    assert candidates[0].league == "Gamma Ethniki - Group 6"
 
 
 def test_rsc_parser_rejects_favorite_side_even_if_its_odds_drop():
@@ -99,6 +100,23 @@ def test_rsc_parser_rejects_favorite_side_even_if_its_odds_drop():
       ["$","li","2",{"children":[
         ["$","span",null,{"children":"8.00"}],
         ["$","span",null,{"children":"8.00"}]
+      ]}],
+      ["$","li","bookies",{"children":"bookmakers"}]
+    ]}]
+    '''
+    assert parse_rsc_page(payload, "https://www.oddsportal.com/dropping-odds/") == []
+
+
+
+def test_rsc_parser_skips_half_time_rows():
+    payload = r'''
+    ["$","div","0-0",{"marketName":"1X2, 1st Half","children":[
+      ["$","a",null,{"href":"/football/h2h/home-abc/away-def/#event:1X2;2",
+        "children":[{"homeParticipant":"Home FC","awayParticipant":"Away FC"}]}],
+      ["$","li","2",{"children":[
+        ["$","div",null,{"children":"-46%"}],
+        ["$","span",null,{"children":"8.50"}],
+        ["$","span",null,{"children":"4.60"}]
       ]}],
       ["$","li","bookies",{"children":"bookmakers"}]
     ]}]
