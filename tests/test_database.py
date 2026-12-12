@@ -1,6 +1,8 @@
 import tempfile
 import unittest
 from pathlib import Path
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 from app.database import Database
 from app.models import DropCandidate
@@ -26,6 +28,36 @@ class DatabaseTests(unittest.TestCase):
         self.db.save_snapshot(self.candidate, "2026-12-01T10:00:00+00:00")
         self.db.save_snapshot(self.candidate, "2026-12-01T10:05:00+00:00")
         self.assertEqual(self.db.get_trend("event-1", "P1"), [2.0, 2.0])
+
+
+    def test_stale_unsent_signals_are_suppressed_without_deleting_history(self):
+        kickoff = int(datetime(
+            2026, 12, 13, 16, 0, tzinfo=ZoneInfo("Europe/Moscow")
+        ).timestamp())
+        stale = DropCandidate(
+            "stale-event", "Favourite", "Outsider", "League",
+            f"datet t{kickoff}-5-1-0-0", "P1", 1.4, 1.2, -45.0,
+            "https://example.test/stale", opponent_opening_odds=6.0,
+        )
+        valid = DropCandidate(
+            "valid-event", "Favourite", "Outsider", "League",
+            f"datet t{kickoff}-5-1-0-0", "P2", 6.0, 3.0, -50.0,
+            "https://example.test/valid", opponent_opening_odds=1.4,
+        )
+        stale_id = self.db.create_signal(stale, "2026-12-13T08:00:00+00:00")
+        valid_id = self.db.create_signal(valid, "2026-12-13T08:00:00+00:00")
+
+        suppressed = self.db.suppress_unsent_signals_not_in(
+            {("valid-event", "P2")}, date(2026, 12, 13)
+        )
+
+        self.assertEqual(suppressed, 1)
+        self.assertEqual(self.db.get_signal(stale_id)["status"], "suppressed")
+        self.assertEqual(self.db.get_signal(valid_id)["status"], "pending")
+        self.assertEqual(
+            [signal["id"] for signal in self.db.get_unsent_signals()],
+            [valid_id],
+        )
 
     def test_settlement_and_stats(self):
         signal_id = self.db.create_signal(self.candidate, "2026-12-01T10:00:00+00:00")
