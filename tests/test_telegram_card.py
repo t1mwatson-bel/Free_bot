@@ -1,7 +1,7 @@
 from app.telegram_bot import format_signal_card
 
 
-def test_signal_card_shows_league_target_and_goal_estimate_without_odds():
+def test_signal_card_shows_league_target_and_actual_drop_without_odds():
     card = format_signal_card({
         "status": "pending",
         "home_team": "Atromitos Patras",
@@ -16,6 +16,7 @@ def test_signal_card_shows_league_target_and_goal_estimate_without_odds():
     })
     assert "Gamma Ethniki - Group 6" in card
     assert "Lefkimmi забьёт минимум 1 гол" in card
-    assert "70.7%" in card
+    assert "ПРОСАДКА КОЭФФИЦИЕНТА: −56.0%" in card
+    assert "вероятности гола" not in card.lower()
     assert "19.67" not in card
     assert "8.67" not in card
