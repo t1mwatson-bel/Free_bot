@@ -71,7 +71,28 @@ def scanner(db: Database, stop_event: threading.Event):
                 new_signals,
             )
 
-            if SIGNAL_CHAT_ID:
+            if candidates:
+                eligible_pairs = {
+                    (candidate.event_key, candidate.selection)
+                    for candidate in today_candidates
+                }
+                suppressed = db.suppress_unsent_signals_not_in(
+                    eligible_pairs, target_date
+                )
+                if suppressed:
+                    logging.warning(
+                        "Старые неподходящие непросланные сигналы за %s "
+                        "переведены в suppressed: %d",
+                        target_date.strftime("%d.%m.%Y"),
+                        suppressed,
+                    )
+            else:
+                logging.warning(
+                    "OddsPortal не вернул ни одного подходящего кандидата; "
+                    "публикация старой очереди пропущена, история сохранена."
+                )
+
+            if SIGNAL_CHAT_ID and candidates:
                 delivery = publisher.publish_unsent_signals(target_date)
                 logging.info(
                     "Рассылка за %s завершена: отправлено=%d; "
@@ -81,7 +102,7 @@ def scanner(db: Database, stop_event: threading.Event):
                     delivery["pending"],
                     delivery["skipped"],
                 )
-            else:
+            elif not SIGNAL_CHAT_ID:
                 logging.info(
                     "Публикация не настроена: добавьте SIGNAL_CHAT_ID в Bothost. "
                     "Прогнозы сохранены в базе и не потеряны."
