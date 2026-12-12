@@ -24,7 +24,7 @@ class TelegramCardTests(unittest.TestCase):
         self.assertIn("Away FC", card)
         self.assertNotIn("8.5", card)
         self.assertNotIn("2.1", card)
-        self.assertIn("ВЕРОЯТНОСТЬ ГОЛА ВЫРОСЛА НА 75%", card)
+        self.assertIn("ОЦЕНКА ВЕРОЯТНОСТИ ГОЛА: 75.9%", card)
         self.assertIn("🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜", card)
         self.assertNotIn("Индикатор", card)
         self.assertNotIn("Signal #", card)
