@@ -155,6 +155,35 @@ class Database:
             )
             return None
 
+    def suppress_unsent_signals_not_in(self, eligible_pairs, target_date):
+        """Keep old unsent history but prevent stale, ineligible signals being published."""
+        from .scheduling import kickoff_moscow_date
+
+        eligible = set(eligible_pairs)
+        suppressed = 0
+        with self.connect() as con:
+            rows = con.execute(
+                """
+                SELECT id, event_key, selection, kickoff_text
+                FROM signals
+                WHERE sent_at IS NULL AND status = 'pending'
+                """
+            ).fetchall()
+            for row in rows:
+                if kickoff_moscow_date(row["kickoff_text"]) != target_date:
+                    continue
+                if (row["event_key"], row["selection"]) in eligible:
+                    continue
+                cursor = con.execute(
+                    """
+                    UPDATE signals SET status = 'suppressed'
+                    WHERE id = ? AND sent_at IS NULL AND status = 'pending'
+                    """,
+                    (row["id"],),
+                )
+                suppressed += cursor.rowcount
+        return suppressed
+
     def get_unsent_signals(self, limit: int = 100):
         with self.connect() as con:
             rows = con.execute(
@@ -229,13 +258,14 @@ class Database:
                     COUNT(*) AS total,
                     SUM(CASE WHEN status = 'successful' THEN 1 ELSE 0 END) AS successful,
                     SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed,
-                    SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending
+                    SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending,
+                    SUM(CASE WHEN status = 'suppressed' THEN 1 ELSE 0 END) AS suppressed
                 FROM signals {where}
                 """,
                 params,
             ).fetchone()
         data = dict(row)
-        for key in ("successful", "failed", "pending"):
+        for key in ("successful", "failed", "pending", "suppressed"):
             data[key] = int(data[key] or 0)
         data["total"] = int(data["total"] or 0)
         completed = data["successful"] + data["failed"]
