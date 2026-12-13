@@ -16,19 +16,8 @@ def is_womens_competition(*values: str) -> bool:
     return any(marker in text for marker in WOMEN_MARKERS)
 
 
-def is_underdog(candidate: DropCandidate) -> bool:
-    """The underdog is the selected team with the higher opening 1X2 price."""
-    selected_opening = candidate.previous_odds
-    opponent_opening = candidate.opponent_opening_odds
-    return (
-        selected_opening > 0
-        and opponent_opening > 0
-        and selected_opening > opponent_opening
-    )
-
-
 def keep_candidate(c: DropCandidate) -> bool:
-    """Only the dropping side that is the underdog in full-time 1X2 can qualify."""
+    """Keep the OddsPortal dropping side without inferring favorite/underdog."""
     drop = abs(float(c.drop_percent or 0.0))
     return (
         c.selection in ALLOWED_SELECTIONS
@@ -39,5 +28,4 @@ def keep_candidate(c: DropCandidate) -> bool:
         and c.previous_odds > 0
         and c.current_odds > 0
         and c.current_odds < c.previous_odds
-        and is_underdog(c)
     )
