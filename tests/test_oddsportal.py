@@ -7,7 +7,7 @@ def test_parse_html_selects_the_side_with_higher_opening_price():
       <tr class="dark"><td colspan="6">Premier League</td></tr>
       <tr>
         <td>20:00</td>
-        <td><a href="/football/england/team-a-team-b/abc123/">Team A - Team B</a></td>
+        <td><a href="/football/england/team-a-team-b/abc123/#event:1X2;1">Team A - Team B</a></td>
         <td>-45%</td>
         <td><span>8.00</span><span>4.00</span></td>
         <td><span>3.20</span><span>3.10</span></td>
@@ -19,14 +19,14 @@ def test_parse_html_selects_the_side_with_higher_opening_price():
     assert [candidate.selection for candidate in candidates] == ["P1"]
     assert candidates[0].previous_odds == 8.0
     assert candidates[0].current_odds == 4.0
-    assert candidates[0].opponent_opening_odds == 1.3
+    assert candidates[0].target_team == "Team A"
 
 
 def test_html_parser_does_not_require_a_favorite_price_or_ratio_cutoff():
     html = """
     <table><tr>
       <td>20:00</td>
-      <td><a href="/football/england/team-a-team-b/abc123/">Team A - Team B</a></td>
+      <td><a href="/football/england/team-a-team-b/abc123/#event:1X2;2">Team A - Team B</a></td>
       <td>-45%</td>
       <td><span>3.00</span><span>4.00</span></td>
       <td>draw</td>
@@ -82,7 +82,7 @@ def test_rsc_parser_keeps_underdog_when_only_its_side_has_a_drop():
     assert candidates[0].league == "Gamma Ethniki - Group 6"
 
 
-def test_rsc_parser_rejects_favorite_side_even_if_its_odds_drop():
+def test_rsc_parser_keeps_marked_side_even_if_it_is_the_favorite():
     payload = r'''
     ["$","div","0-0",{"children":[
       ["$","a",null,{"href":"/football/h2h/home-abc/away-def/#event:1X2;1",
@@ -101,6 +101,25 @@ def test_rsc_parser_rejects_favorite_side_even_if_its_odds_drop():
         ["$","span",null,{"children":"8.00"}],
         ["$","span",null,{"children":"8.00"}]
       ]}],
+      ["$","li","bookies",{"children":"bookmakers"}]
+    ]}]
+    '''
+    candidates = parse_rsc_page(payload, "https://www.oddsportal.com/dropping-odds/")
+    assert len(candidates) == 1
+    assert candidates[0].selection == "P1"
+    assert candidates[0].target_team == "Home FC"
+
+
+
+def test_rsc_parser_uses_url_marker_not_the_other_li_side():
+    payload = r'''
+    ["$","div","0-0",{"children":[
+      ["$","a",null,{"href":"/football/h2h/a-b/c-d/#event:1X2;1",
+        "children":[{"homeParticipant":"First FC","awayParticipant":"Second FC"}]}],
+      ["$","li","1",{"children":[["$","span",null,{"children":"8.00"}],
+        ["$","span",null,{"children":"4.00"}]]}],
+      ["$","li","2",{"children":[["$","div",null,{"children":"-55%"}],
+        ["$","span",null,{"children":"9.00"}],["$","span",null,{"children":"3.00"}]]}],
       ["$","li","bookies",{"children":"bookmakers"}]
     ]}]
     '''
