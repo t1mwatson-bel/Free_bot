@@ -30,6 +30,14 @@ NUMBER = re.compile(r"(?<![\w])\d+(?:[.,]\d+)?(?![\w])")
 DROP = re.compile(r"[-−]\s*(\d+(?:[.,]\d+)?)\s*%")
 
 
+def _selection_from_href(href):
+    """Read the selected 1X2 side from OddsPortal's ;1 / ;2 URL marker."""
+    match = re.search(r";([12])(?:$|[;?&#])", href or "")
+    if not match:
+        return None
+    return "P1" if match.group(1) == "1" else "P2"
+
+
 def _numbers(text):
     return [
         float(value.replace(",", "."))
@@ -131,6 +139,9 @@ def parse_rsc_page(payload, page_url=BASE):
             .replace(r"\u002F", "/")
             .replace(r"\/", "/")
         )
+        selection = _selection_from_href(href)
+        if selection is None:
+            continue
         match_url = urljoin(page_url, href)
         event_key = hashlib.sha256(
             match_url.split("#", 1)[0].encode("utf-8")
@@ -178,7 +189,9 @@ def parse_rsc_page(payload, page_url=BASE):
 
             outcomes_with_odds += 1
             drop_match = DROP.search(outcome)
-            selection = "P1" if outcome_match.group(1) == "1" else "P2"
+            # The URL fragment is the source of truth for the selected team.
+            if outcome_match.group(1) != ("1" if selection == "P1" else "2"):
+                continue
             parsed = {
                 "previous": odds_values[0],
                 "current": odds_values[1],
@@ -292,20 +305,19 @@ def parse_page(html, page_url=BASE):
 
         href = link.get("href", "")
         match_url = urljoin(page_url, href)
+        selection = _selection_from_href(href)
+        if selection is None:
+            continue
         event_key = hashlib.sha256(
             match_url.split("#", 1)[0].encode("utf-8")
         ).hexdigest()
-        if event_key in seen:
+        signal_key = (event_key, selection)
+        if signal_key in seen:
             continue
-        seen.add(event_key)
+        seen.add(signal_key)
 
-        opening_by_selection = {}
-        for side, side_index in (("P1", 3), ("P2", 5)):
-            side_values = _numbers(cells[side_index].get_text(" ", strip=True))
-            if len(side_values) >= 2:
-                opening_by_selection[side] = side_values[0]
-
-        for selection, index in (("P1", 3), ("P2", 5)):
+        side_index = 3 if selection == "P1" else 5
+        for selected_side, index in ((selection, side_index),):
             values = _numbers(cells[index].get_text(" ", strip=True))
             if len(values) < 2:
                 values = []
@@ -327,9 +339,7 @@ def parse_page(html, page_url=BASE):
                 current_odds=current_odds,
                 drop_percent=drop_percent,
                 match_url=match_url,
-                opponent_opening_odds=opening_by_selection.get(
-                    "P2" if selection == "P1" else "P1", 0.0
-                ),
+                opponent_opening_odds=0.0,
             )
             if keep_candidate(candidate):
                 result.append(candidate)
