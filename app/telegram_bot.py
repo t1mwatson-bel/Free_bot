@@ -33,14 +33,24 @@ def format_signal_card(signal: dict) -> str:
     footer = "⏳ <i>Ожидает завершения матча</i>"
     if status == "successful":
         header = "🟢 <b>ПРОГНОЗ СБЫЛСЯ</b>"
+        result_label = (
+            "Обе команды забили"
+            if signal.get("prediction_type") == "btts_yes"
+            else "Целевая команда забила"
+        )
         footer = (
-            "✅ <b>Целевая команда забила</b>\n"
+            f"✅ <b>{result_label}</b>\n"
             f"🏁 Итоговый счёт: <b>{escape(str(signal.get('final_score') or '—'))}</b>"
         )
     elif status == "failed":
         header = "🔴 <b>ПРОГНОЗ НЕ СБЫЛСЯ</b>"
+        result_label = (
+            "Обе команды не забили"
+            if signal.get("prediction_type") == "btts_yes"
+            else "Целевая команда не забила"
+        )
         footer = (
-            "❌ <b>Целевая команда не забила</b>\n"
+            f"❌ <b>{result_label}</b>\n"
             f"🏁 Итоговый счёт: <b>{escape(str(signal.get('final_score') or '—'))}</b>"
         )
 
@@ -78,7 +88,19 @@ def format_signal_card(signal: dict) -> str:
         "━━━━━━━━━━━━━━━━━━",
         "",
         "🎯 <b>НАШ ПРОГНОЗ</b>",
-        f"<b>{escape(str(signal.get('target_team', '')))} забьёт минимум 1 гол</b>",
+    ])
+    if signal.get("prediction_type") == "btts_yes":
+        lines.append("<b>ОБЕ ЗАБЬЮТ — ДА</b>")
+        if signal.get("p1_odds") and signal.get("p2_odds"):
+            lines.append(
+                f"П1: <b>{float(signal['p1_odds']):.2f}</b> · "
+                f"П2: <b>{float(signal['p2_odds']):.2f}</b>"
+            )
+    else:
+        lines.append(
+            f"<b>{escape(str(signal.get('target_team', '')))} забьёт минимум 1 гол</b>"
+        )
+    lines.extend([
         "━━━━━━━━━━━━━━━━━━",
         "",
         footer,
