@@ -19,7 +19,6 @@ FEED_PARAMS = {
     "grMode": 4,
     "lng": "ru",
     "ref": 1,
-    "selectedMs": "2.2",
 }
 
 
