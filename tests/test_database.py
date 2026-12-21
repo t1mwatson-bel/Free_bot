@@ -72,5 +72,19 @@ class DatabaseTests(unittest.TestCase):
         self.assertEqual(stats["success_rate"], 100.0)
 
 
+    def test_signal_persists_btts_override_and_bookmaker_odds(self):
+        signal_id = self.db.create_signal(
+            self.candidate,
+            "2026-12-01T10:00:00+00:00",
+            prediction_type="btts_yes",
+            p1_odds=2.70,
+            p2_odds=2.70,
+        )
+        signal = self.db.get_signal(signal_id)
+        self.assertEqual(signal["prediction_type"], "btts_yes")
+        self.assertEqual(signal["p1_odds"], 2.70)
+        self.assertEqual(signal["p2_odds"], 2.70)
+
+
 if __name__ == "__main__":
     unittest.main()
