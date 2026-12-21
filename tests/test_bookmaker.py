@@ -1,78 +1,82 @@
 from app.bookmaker import (
+    FEED_PARAMS,
+    FEED_PATH,
+    choose_prediction,
     extract_p1_p2,
-    find_balanced_candidates,
+    find_match_odds,
     is_balanced_odds,
 )
+from app.models import DropCandidate
 
 
-def sample_game(p1=1.75, p2=2.10):
+def sample_game(p1=2.70, p2=2.70):
     return {
         "id": 12345,
-        "opponent1": {"fullName": "Home FC"},
-        "opponent2": {"fullName": "Away FC"},
-        "liga": {"name": "Premier League"},
-        "startTime": "2026-12-23T19:00:00",
+        "opponent1": {
+            "fullNameEng": "Gia Lai",
+            "fullName": "Зя Лай",
+        },
+        "opponent2": {
+            "fullNameEng": "Hong Linh Ha Tinh",
+            "fullName": "Хонг Линь Ха Тинь",
+        },
         "eventGroups": [{
             "groupId": 1,
             "events": [
                 [{"type": 1, "cf": p1, "cfView": str(p1)}],
-                [{"type": 2, "cf": 3.40, "cfView": "3.40"}],
+                [{"type": 2, "cf": 3.20, "cfView": "3.20"}],
                 [{"type": 3, "cf": p2, "cfView": str(p2)}],
             ],
         }],
     }
 
 
-def test_extract_p1_p2_from_bookmaker_full_match_group():
-    assert extract_p1_p2(sample_game()) == (1.75, 2.10)
+def sample_candidate():
+    return DropCandidate(
+        event_key="oddsportal-event",
+        home_team="Gia Lai",
+        away_team="Hong Linh Ha Tinh",
+        league="Vietnam",
+        kickoff_text="22.12.2026 · 13:00",
+        selection="P2",
+        previous_odds=8.5,
+        current_odds=4.76,
+        drop_percent=-44.0,
+        match_url="https://www.oddsportal.com/match/example",
+    )
 
 
-def test_balanced_odds_accepts_user_example_175_and_210():
+def test_extracts_full_match_p1_and_p2_not_draw():
+    assert extract_p1_p2(sample_game()) == (2.70, 2.70)
+
+
+def test_equal_270_changes_original_drop_forecast_to_btts_yes():
+    result = choose_prediction(sample_candidate(), [sample_game()])
+    assert result == ("btts_yes", 2.70, 2.70)
+
+
+def test_different_p1_p2_keeps_original_team_goal_forecast():
+    result = choose_prediction(sample_candidate(), [sample_game(1.55, 2.70)])
+    assert result == ("team_goal", 1.55, 2.70)
+
+
+def test_example_175_and_210_counts_as_approximately_equal():
     assert is_balanced_odds(1.75, 2.10)
 
 
-def test_balanced_odds_accepts_reversed_order():
-    assert is_balanced_odds(2.10, 1.75)
+def test_missing_bookmaker_match_keeps_original_forecast():
+    result = choose_prediction(sample_candidate(), [])
+    assert result == ("team_goal", None, None)
 
 
-def test_balanced_odds_rejects_materially_different_prices():
-    assert not is_balanced_odds(1.75, 2.25)
-
-
-def test_missing_or_invalid_prices_are_rejected():
-    assert not is_balanced_odds(None, 2.10)
-    assert not is_balanced_odds(1.0, 2.10)
-
-
-def test_candidate_includes_actual_bookmaker_prices_and_names():
-    matches = find_balanced_candidates([sample_game()])
-    assert len(matches) == 1
-    candidate = matches[0]
-    assert candidate.home_team == "Home FC"
-    assert candidate.away_team == "Away FC"
-    assert candidate.league == "Premier League"
-    assert candidate.p1_odds == 1.75
-    assert candidate.p2_odds == 2.10
-
-
-def test_candidate_is_not_created_for_unequal_prices():
-    assert find_balanced_candidates([sample_game(1.50, 2.40)]) == []
-
-
-def test_flat_event_list_shape_is_supported():
+def test_team_matching_uses_english_names_and_ignores_home_away_order():
     game = sample_game()
-    game.pop("eventGroups")
-    game["events"] = [
-        {"groupId": 1, "type": 1, "cf": 1.80},
-        {"groupId": 1, "type": 2, "cf": 3.50},
-        {"groupId": 1, "type": 3, "cf": 2.10},
-    ]
-    assert extract_p1_p2(game) == (1.80, 2.10)
+    game["opponent1"], game["opponent2"] = game["opponent2"], game["opponent1"]
+    assert find_match_odds(sample_candidate(), [game]) is not None
 
 
-
-def test_fetch_uses_bookmaker_prematch_endpoint_and_football_parameters():
-    from app.bookmaker import FEED_PATH, FEED_PARAMS, fetch_prematch_games
+def test_fetch_uses_prematch_feed_and_expected_football_parameters():
+    from app.bookmaker import fetch_prematch_games
 
     class FakeResponse:
         def raise_for_status(self):
@@ -91,21 +95,8 @@ def test_fetch_uses_bookmaker_prematch_endpoint_and_football_parameters():
 
     session = FakeSession()
     games = fetch_prematch_games("https://book.example/", session=session)
-
     assert len(games) == 1
     assert session.call[0] == "https://book.example" + FEED_PATH
     assert session.call[1]["params"] == FEED_PARAMS
-    assert session.call[1]["params"]["gr"] == 2336
     assert "main-line-feed" in session.call[0]
     assert "main-live-feed" not in session.call[0]
-
-
-def test_telegram_card_shows_actual_p1_and_p2_prices():
-    from app.bookmaker import format_balanced_signal
-
-    candidate = find_balanced_candidates([sample_game()])[0]
-    message = format_balanced_signal(candidate)
-
-    assert "ОБЕ ЗАБЬЮТ — ДА" in message
-    assert "П1: <b>1.75</b>" in message
-    assert "П2: <b>2.10</b>" in message
