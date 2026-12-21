@@ -56,5 +56,23 @@ class TelegramCardTests(unittest.TestCase):
         self.assertNotIn("Signal #", card)
 
 
+    def test_balanced_odds_override_uses_btts_in_existing_drop_card(self):
+        card = format_signal_card({
+            "home_team": "Gia Lai",
+            "away_team": "Hong Linh Ha Tinh",
+            "target_team": "Hong Linh Ha Tinh",
+            "prediction_type": "btts_yes",
+            "p1_odds": 2.70,
+            "p2_odds": 2.70,
+            "status": "pending",
+            "drop_percent": -44.0,
+        })
+        self.assertIn("ОБЕ ЗАБЬЮТ — ДА", card)
+        self.assertIn("П1: <b>2.70</b>", card)
+        self.assertIn("П2: <b>2.70</b>", card)
+        self.assertIn("ПРОСАДКА КОЭФФИЦИЕНТА: −44.0%", card)
+        self.assertNotIn("забьёт минимум 1 гол", card)
+
+
 if __name__ == "__main__":
     unittest.main()
