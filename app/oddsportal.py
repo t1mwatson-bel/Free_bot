@@ -478,3 +478,89 @@ def fetch_candidates(url):
             tail,
         )
     return candidates
+
+
+def parse_balanced_odds_rsc_page(payload, page_url=BASE):
+    """Extract same-event current P1/P2 prices for the separate BTTS research path.
+
+    This is observation-only: it does not apply a threshold, predict BTTS, or
+    alter the existing dropping-odds candidate parser.
+    """
+    source = payload or ""
+    row_starts = [match.start() for match in RSC_ROW_END.finditer(source)]
+    events = {}
+
+    for row_index, row_start in enumerate(row_starts):
+        row_end = row_starts[row_index + 1] if row_index + 1 < len(row_starts) else len(source)
+        block = source[row_start:row_end]
+        if re.search(r"(?:1st|2nd)\s+Half|first\s+half|second\s+half", block, re.I):
+            continue
+
+        href_match = re.search(
+            r'"href"\s*:\s*"([^"]*?/football/h2h/[^"]*)"', block
+        )
+        if not href_match:
+            continue
+        href = (
+            href_match.group(1)
+            .replace(r"\u0026", "&")
+            .replace(r"\u002F", "/")
+            .replace(r"\/", "/")
+        )
+        selection = _selection_from_href(href)
+        if selection is None:
+            continue
+
+        match_url = urljoin(page_url, href)
+        event_key = event_key_for_url(match_url)
+        home_match = re.search(r'"homeParticipant"\s*:\s*"([^"]+)"', block)
+        away_match = re.search(r'"awayParticipant"\s*:\s*"([^"]+)"', block)
+        if not (home_match and away_match):
+            continue
+
+        event = events.setdefault(event_key, {
+            "event_key": event_key,
+            "home_team": home_match.group(1).strip(),
+            "away_team": away_match.group(1).strip(),
+            "kickoff_text": "",
+            "league": _extract_league(block, source, row_start),
+            "match_url": match_url,
+            "p1_current_odds": None,
+            "p2_current_odds": None,
+            "ambiguous": False,
+        })
+        date_match = re.search(r'"date"\s*:\s*"([^"]+)"', block)
+        if date_match and not event["kickoff_text"]:
+            event["kickoff_text"] = date_match.group(1)
+
+        side_tag = "1" if selection == "P1" else "2"
+        for outcome_match in re.finditer(r'\["\$","li","([12])",\{', block):
+            if outcome_match.group(1) != side_tag:
+                continue
+            start = outcome_match.start()
+            end_match = re.search(r'\["\$","li","(?:[12]|bookies)",\{', block[start + 1:])
+            end = start + 1 + end_match.start() if end_match else len(block)
+            outcome = block[start:end]
+            values = []
+            for value in _rsc_text_values(outcome):
+                if not DROP.fullmatch(value.strip()):
+                    values.extend(_numbers(value))
+            if len(values) < 2:
+                continue
+            current = values[-1]
+            if current <= 1.0:
+                continue
+            key = "p1_current_odds" if selection == "P1" else "p2_current_odds"
+            existing = event[key]
+            if existing is not None and abs(existing - current) > 0.0001:
+                event["ambiguous"] = True
+            else:
+                event[key] = current
+
+    # Incomplete or conflicting observations are not eligible for comparison.
+    return [
+        event for event in events.values()
+        if not event["ambiguous"]
+        and event["p1_current_odds"] is not None
+        and event["p2_current_odds"] is not None
+    ]
