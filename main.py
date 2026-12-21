@@ -6,10 +6,12 @@ from zoneinfo import ZoneInfo
 from app.config import (
     ADMIN_CHAT_ID,
     BOT_TOKEN,
+    BOOKMAKER_BASE_URL,
     DATABASE_PATH,
     ODDSPORTAL_URL,
     SIGNAL_CHAT_ID,
 )
+from app.bookmaker import fetch_balanced_candidates, format_balanced_signal
 from app.database import Database
 from app.oddsportal import fetch_candidates
 from app.scheduling import kickoff_moscow_date, next_daily_run
@@ -28,6 +30,7 @@ def scanner(db: Database, stop_event: threading.Event):
     publisher = TelegramBot(BOT_TOKEN, database=db, signal_chat_id=SIGNAL_CHAT_ID)
     # Catch up immediately on process start; subsequent scans run at 00:05 and 09:00 MSK.
     next_run = datetime.now(MOSCOW)
+    balanced_sent = set()
     logging.info(
         "Планировщик запущен: выполняю проверку матчей на сегодня; "
         "далее ежедневно в 00:05 и 09:00 МСК",
@@ -45,6 +48,28 @@ def scanner(db: Database, stop_event: threading.Event):
             "Начинаю суточную проверку OddsPortal. Ищу матчи на сегодня: %s",
             target_date.strftime("%d.%m.%Y"),
         )
+        # BALANCED ODDS reads the bookmaker's prematch line independently.
+        # It does not use OddsPortal, drops, snapshots, or the UNDERDOG GOAL parser.
+        if SIGNAL_CHAT_ID:
+            try:
+                balanced_candidates = fetch_balanced_candidates(BOOKMAKER_BASE_URL)
+                balanced_delivered = 0
+                for balanced in balanced_candidates:
+                    if balanced.event_key in balanced_sent:
+                        continue
+                    publisher.send_message(
+                        SIGNAL_CHAT_ID, format_balanced_signal(balanced)
+                    )
+                    balanced_sent.add(balanced.event_key)
+                    balanced_delivered += 1
+                logging.info(
+                    "BALANCED ODDS: найдено=%d; отправлено новых=%d",
+                    len(balanced_candidates), balanced_delivered,
+                )
+            except Exception:
+                # A bookmaker-feed outage must not interrupt the existing OddsPortal scan.
+                logging.exception("BALANCED ODDS: ошибка чтения/публикации линии БК")
+
         try:
             candidates = fetch_candidates(ODDSPORTAL_URL)
             today_candidates = [
