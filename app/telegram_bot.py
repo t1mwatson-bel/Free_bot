@@ -45,7 +45,7 @@ def format_signal_card(signal: dict) -> str:
     elif status == "failed":
         header = "🔴 <b>ПРОГНОЗ НЕ СБЫЛСЯ</b>"
         result_label = (
-            "Обе команды не забили"
+            "Прогноз ОЗ не прошёл"
             if signal.get("prediction_type") == "btts_yes"
             else "Целевая команда не забила"
         )
