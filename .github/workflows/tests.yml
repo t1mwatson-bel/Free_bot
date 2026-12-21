@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - refactor/http-telegram-bothost
+      - feature/underdog-and-balanced-odds
   pull_request:
 
 jobs:
