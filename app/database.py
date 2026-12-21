@@ -38,6 +38,9 @@ CREATE TABLE IF NOT EXISTS signals (
     opponent_opening_odds REAL NOT NULL DEFAULT 0,
     goal_probability REAL NOT NULL DEFAULT 0,
     favorite_team TEXT NOT NULL DEFAULT '',
+    prediction_type TEXT NOT NULL DEFAULT 'team_goal',
+    p1_odds REAL,
+    p2_odds REAL,
     sent_at TEXT,
     telegram_chat_id TEXT,
     telegram_message_id INTEGER,
@@ -77,6 +80,9 @@ class Database:
                 "opponent_opening_odds": "REAL NOT NULL DEFAULT 0",
                 "goal_probability": "REAL NOT NULL DEFAULT 0",
                 "favorite_team": "TEXT NOT NULL DEFAULT ''",
+                "prediction_type": "TEXT NOT NULL DEFAULT 'team_goal'",
+                "p1_odds": "REAL",
+                "p2_odds": "REAL",
                 "sent_at": "TEXT",
                 "telegram_chat_id": "TEXT",
                 "telegram_message_id": "INTEGER",
@@ -104,7 +110,10 @@ class Database:
                 ),
             )
 
-    def create_signal(self, candidate: DropCandidate, stamp: str) -> Optional[int]:
+    def create_signal(
+        self, candidate: DropCandidate, stamp: str,
+        prediction_type: str = "team_goal", p1_odds=None, p2_odds=None,
+    ) -> Optional[int]:
         """Create one signal per match and outcome; return its ID only when new."""
         with self.connect() as con:
             cursor = con.execute(
@@ -113,8 +122,9 @@ class Database:
                     (event_key, home_team, away_team, selection, target_team,
                      status, created_at, league, kickoff_text, match_url,
                      previous_odds, current_odds, drop_percent,
-                     opponent_opening_odds, goal_probability, favorite_team)
-                VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     opponent_opening_odds, goal_probability, favorite_team,
+                     prediction_type, p1_odds, p2_odds)
+                VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     candidate.event_key,
@@ -132,6 +142,9 @@ class Database:
                     candidate.opponent_opening_odds,
                     candidate.goal_probability,
                     candidate.favorite_team,
+                    prediction_type,
+                    p1_odds,
+                    p2_odds,
                 ),
             )
             if cursor.rowcount == 1:
@@ -142,7 +155,8 @@ class Database:
                 UPDATE signals SET
                     home_team=?, away_team=?, target_team=?, league=?, kickoff_text=?,
                     match_url=?, previous_odds=?, current_odds=?, drop_percent=?,
-                    opponent_opening_odds=?, goal_probability=?, favorite_team=?
+                    opponent_opening_odds=?, goal_probability=?, favorite_team=?,
+                    prediction_type=?, p1_odds=?, p2_odds=?
                 WHERE event_key=? AND selection=? AND sent_at IS NULL AND status='pending'
                 """,
                 (
@@ -150,7 +164,8 @@ class Database:
                     candidate.league, candidate.kickoff_text, candidate.match_url,
                     candidate.previous_odds, candidate.current_odds, candidate.drop_percent,
                     candidate.opponent_opening_odds, candidate.goal_probability,
-                    candidate.favorite_team, candidate.event_key, candidate.selection,
+                    candidate.favorite_team, prediction_type, p1_odds, p2_odds,
+                    candidate.event_key, candidate.selection,
                 ),
             )
             return None
