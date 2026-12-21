@@ -30,7 +30,6 @@ def scanner(db: Database, stop_event: threading.Event):
     publisher = TelegramBot(BOT_TOKEN, database=db, signal_chat_id=SIGNAL_CHAT_ID)
     # Catch up immediately on process start; subsequent scans run at 00:05 and 09:00 MSK.
     next_run = datetime.now(MOSCOW)
-    balanced_sent = set()
     logging.info(
         "Планировщик запущен: выполняю проверку матчей на сегодня; "
         "далее ежедневно в 00:05 и 09:00 МСК",
