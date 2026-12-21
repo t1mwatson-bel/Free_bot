@@ -11,7 +11,7 @@ from app.config import (
     ODDSPORTAL_URL,
     SIGNAL_CHAT_ID,
 )
-from app.bookmaker import fetch_balanced_candidates, format_balanced_signal
+from app.bookmaker import choose_prediction, fetch_prematch_games
 from app.database import Database
 from app.oddsportal import fetch_candidates
 from app.scheduling import kickoff_moscow_date, next_daily_run
@@ -48,28 +48,6 @@ def scanner(db: Database, stop_event: threading.Event):
             "Начинаю суточную проверку OddsPortal. Ищу матчи на сегодня: %s",
             target_date.strftime("%d.%m.%Y"),
         )
-        # BALANCED ODDS reads the bookmaker's prematch line independently.
-        # It does not use OddsPortal, drops, snapshots, or the UNDERDOG GOAL parser.
-        if SIGNAL_CHAT_ID:
-            try:
-                balanced_candidates = fetch_balanced_candidates(BOOKMAKER_BASE_URL)
-                balanced_delivered = 0
-                for balanced in balanced_candidates:
-                    if balanced.event_key in balanced_sent:
-                        continue
-                    publisher.send_message(
-                        SIGNAL_CHAT_ID, format_balanced_signal(balanced)
-                    )
-                    balanced_sent.add(balanced.event_key)
-                    balanced_delivered += 1
-                logging.info(
-                    "BALANCED ODDS: найдено=%d; отправлено новых=%d",
-                    len(balanced_candidates), balanced_delivered,
-                )
-            except Exception:
-                # A bookmaker-feed outage must not interrupt the existing OddsPortal scan.
-                logging.exception("BALANCED ODDS: ошибка чтения/публикации линии БК")
-
         try:
             candidates = fetch_candidates(ODDSPORTAL_URL)
             today_candidates = [
@@ -78,22 +56,52 @@ def scanner(db: Database, stop_event: threading.Event):
                 if kickoff_moscow_date(candidate.kickoff_text) == target_date
             ]
             excluded = len(candidates) - len(today_candidates)
+            # Check bookmaker odds only after OddsPortal has found the match.
+            # On feed failure or no exact fixture match, keep the original forecast.
+            bookmaker_games = []
+            if today_candidates:
+                try:
+                    bookmaker_games = fetch_prematch_games(BOOKMAKER_BASE_URL)
+                    logging.info("Прематч-линия БК загружена: матчей=%d", len(bookmaker_games))
+                except Exception:
+                    logging.exception(
+                        "Не удалось загрузить прематч-линию БК; "
+                        "оставляю первоначальные прогнозы"
+                    )
+
             stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
             new_signals = 0
+            btts_predictions = 0
 
             for candidate in today_candidates:
                 db.save_snapshot(candidate, stamp)
-                if db.create_signal(candidate, stamp) is not None:
+                prediction_type, p1_odds, p2_odds = choose_prediction(
+                    candidate, bookmaker_games
+                )
+                if prediction_type == "btts_yes":
+                    btts_predictions += 1
+                    logging.info(
+                        "П1/П2 близки для %s — %s: %.2f / %.2f; "
+                        "прогноз заменён на ОБЕ ЗАБЬЮТ — ДА",
+                        candidate.home_team, candidate.away_team, p1_odds, p2_odds,
+                    )
+                if db.create_signal(
+                    candidate, stamp,
+                    prediction_type=prediction_type,
+                    p1_odds=p1_odds,
+                    p2_odds=p2_odds,
+                ) is not None:
                     new_signals += 1
 
             logging.info(
                 "Результат поиска: найдено кандидатов=%d; "
                 "матчей на сегодня=%d; другие даты/неизвестная дата=%d; "
-                "новых прогнозов=%d",
+                "новых прогнозов=%d; прогнозов ОЗ после проверки БК=%d",
                 len(candidates),
                 len(today_candidates),
                 excluded,
                 new_signals,
+                btts_predictions,
             )
 
             if candidates:
