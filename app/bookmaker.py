@@ -1,9 +1,9 @@
-"""Read prematch 1X2 odds directly from the 1xLite bookmaker feed."""
-import hashlib
+"""Read the 1xLite prematch 1X2 line for OddsPortal drop candidates."""
 import logging
 import os
+import re
+import unicodedata
 from dataclasses import dataclass
-from html import escape
 from urllib.parse import urljoin
 
 import requests
@@ -23,12 +23,7 @@ FEED_PARAMS = {
 
 
 @dataclass(frozen=True)
-class BalancedOddsCandidate:
-    event_key: str
-    home_team: str
-    away_team: str
-    league: str
-    kickoff_text: str
+class BookmakerOdds:
     p1_odds: float
     p2_odds: float
 
@@ -43,26 +38,36 @@ def _number(value):
 
 def _team_name(value):
     if isinstance(value, dict):
-        return str(value.get("fullName") or value.get("name") or "").strip()
+        return str(
+            value.get("fullNameEng")
+            or value.get("nameEng")
+            or value.get("fullName")
+            or value.get("name")
+            or ""
+        ).strip()
     return str(value or "").strip()
 
 
+def _normalize_team(value):
+    value = unicodedata.normalize("NFKD", str(value or "")).casefold()
+    value = "".join(char for char in value if not unicodedata.combining(char))
+    return re.sub(r"[^a-z0-9а-яё]+", "", value)
+
+
 def _group_one_x_two(game):
-    """Return the full-match groupId=1 event rows; ignore subgame periods."""
+    """Return full-match 1X2 rows only; ignore half-time and other submarkets."""
     groups = game.get("eventGroups") or []
     for group in groups:
         if not isinstance(group, dict) or group.get("groupId") != 1:
             continue
-        rows = group.get("events") or []
         flattened = []
-        for row in rows:
+        for row in group.get("events") or []:
             if isinstance(row, list):
-                flattened.extend(row)
+                flattened.extend(item for item in row if isinstance(item, dict))
             elif isinstance(row, dict):
                 flattened.append(row)
         return flattened
 
-    # Some feed responses expose the same full-match outcomes as a flat list.
     rows = game.get("events") or []
     return [
         row for row in rows
@@ -71,7 +76,7 @@ def _group_one_x_two(game):
 
 
 def extract_p1_p2(game):
-    """Extract actual bookmaker prices for P1 (type=1) and P2 (type=3)."""
+    """Extract P1 (type=1) and P2 (type=3) from full-match groupId=1."""
     odds = {}
     for event in _group_one_x_two(game):
         try:
@@ -89,7 +94,7 @@ def extract_p1_p2(game):
 
 
 def is_balanced_odds(p1_odds, p2_odds, max_ratio=MAX_BALANCED_ODDS_RATIO):
-    """Both 1X2 win prices are close; 1.75 / 2.10 is exactly within 20%."""
+    """Treat P1/P2 as approximately equal when their ratio is at most 1.20."""
     p1 = _number(p1_odds)
     p2 = _number(p2_odds)
     if p1 is None or p2 is None:
@@ -97,52 +102,8 @@ def is_balanced_odds(p1_odds, p2_odds, max_ratio=MAX_BALANCED_ODDS_RATIO):
     return max(p1, p2) / min(p1, p2) <= float(max_ratio)
 
 
-def find_balanced_candidates(games, max_ratio=MAX_BALANCED_ODDS_RATIO):
-    candidates = []
-    for game in games or []:
-        if not isinstance(game, dict):
-            continue
-        p1, p2 = extract_p1_p2(game)
-        if not is_balanced_odds(p1, p2, max_ratio):
-            continue
-
-        home = _team_name(game.get("opponent1"))
-        away = _team_name(game.get("opponent2"))
-        if not home or not away:
-            continue
-
-        league_data = game.get("liga") or game.get("league") or {}
-        league = _team_name(league_data)
-        kickoff = str(
-            game.get("startTime")
-            or game.get("startTs")
-            or game.get("date")
-            or ""
-        )
-        event_id = (
-            game.get("id")
-            or game.get("gameId")
-            or game.get("eventId")
-        )
-        identity = str(event_id) if event_id is not None else "|".join(
-            (home, away, kickoff)
-        )
-        event_key = hashlib.sha256(identity.encode("utf-8")).hexdigest()
-
-        candidates.append(BalancedOddsCandidate(
-            event_key=event_key,
-            home_team=home,
-            away_team=away,
-            league=league,
-            kickoff_text=kickoff,
-            p1_odds=p1,
-            p2_odds=p2,
-        ))
-    return candidates
-
-
 def fetch_prematch_games(base_url=None, session=None):
-    """Fetch upcoming football matches and their bookmaker 1X2 prices."""
+    """Fetch upcoming football matches and their prematch 1X2 prices."""
     base = (base_url or os.getenv(
         "BOOKMAKER_BASE_URL", "https://bqb2ujb4wu14.top"
     )).rstrip("/") + "/"
@@ -170,29 +131,41 @@ def fetch_prematch_games(base_url=None, session=None):
     return [game for game in payload if isinstance(game, dict)]
 
 
-def fetch_balanced_candidates(base_url=None, session=None):
-    games = fetch_prematch_games(base_url=base_url, session=session)
-    candidates = find_balanced_candidates(games)
-    logging.info(
-        "BALANCED ODDS: bookmaker feed matches=%d, balanced P1/P2=%d",
-        len(games), len(candidates),
-    )
-    return candidates
+def find_match_odds(candidate, games):
+    """Find the same fixture by both team names, independent of home/away order."""
+    wanted = {
+        _normalize_team(candidate.home_team),
+        _normalize_team(candidate.away_team),
+    }
+    if "" in wanted or len(wanted) != 2:
+        return None
+
+    matches = []
+    for game in games or []:
+        if not isinstance(game, dict):
+            continue
+        teams = {
+            _normalize_team(_team_name(game.get("opponent1"))),
+            _normalize_team(_team_name(game.get("opponent2"))),
+        }
+        if teams != wanted:
+            continue
+        p1, p2 = extract_p1_p2(game)
+        if p1 is not None and p2 is not None:
+            matches.append(BookmakerOdds(p1, p2))
+
+    # Do not guess if the same pair appears more than once in the feed.
+    return matches[0] if len(matches) == 1 else None
 
 
-def format_balanced_signal(candidate):
-    """Format the independent BALANCED ODDS prediction for Telegram."""
-    return "\n".join([
-        "⚽ <b>FOOTBALL INTELLIGENCE</b>",
-        "🟢 <b>BALANCED ODDS</b>",
-        "",
-        f"🏟 <b>{escape(candidate.home_team)}</b>",
-        "      <i>против</i>",
-        f"🏟 <b>{escape(candidate.away_team)}</b>",
-        *([f"🏆 {escape(candidate.league)}"] if candidate.league else []),
-        "",
-        f"П1: <b>{candidate.p1_odds:.2f}</b>",
-        f"П2: <b>{candidate.p2_odds:.2f}</b>",
-        "",
-        "🎯 <b>ПРОГНОЗ: ОБЕ ЗАБЬЮТ — ДА</b>",
-    ])
+def choose_prediction(candidate, games, max_ratio=MAX_BALANCED_ODDS_RATIO):
+    """
+    Default to the original selected-team goal forecast.
+    Switch it to BTTS Yes only when the matched bookmaker P1/P2 are balanced.
+    """
+    odds = find_match_odds(candidate, games)
+    if odds and is_balanced_odds(odds.p1_odds, odds.p2_odds, max_ratio):
+        return "btts_yes", odds.p1_odds, odds.p2_odds
+    if odds:
+        return "team_goal", odds.p1_odds, odds.p2_odds
+    return "team_goal", None, None
