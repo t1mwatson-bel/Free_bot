@@ -5,6 +5,8 @@ BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 ADMIN_CHAT_ID = os.getenv("ADMIN_CHAT_ID", "").strip()
 SIGNAL_CHAT_ID = os.getenv("SIGNAL_CHAT_ID", ADMIN_CHAT_ID).strip()
 
+BOOKMAKER_BASE_URL = os.getenv("BOOKMAKER_BASE_URL", "https://bqb2ujb4wu14.top").strip().rstrip("/")
+
 ODDSPORTAL_URL = os.getenv(
     "ODDSPORTAL_URL",
     "https://www.oddsportal.com/dropping-odds/3/2/1/overall/?_rsc=oyGDnp_9Gc1-w1Po",
