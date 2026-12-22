@@ -8,6 +8,8 @@ from datetime import datetime, timezone, timedelta
 
 import requests
 
+from .mayscor import Archive
+
 from .scheduling import MOSCOW, kickoff_moscow_datetime
 from .telegram_bot import TelegramBot, format_signal_card
 
@@ -95,11 +97,17 @@ def candidates(signal, matches):
 
 def resolve(signal, matches):
     found = candidates(signal, matches)
-    home, away = (normalize(signal[key]) for key in ("home_team", "away_team"))
     if len(found) != 1:
         return None
     result = score(found[0])
     if result is None:
+        return None
+    return outcome(signal, result, found[0]["id"])
+
+
+def outcome(signal, result, event_id):
+    home, away = (normalize(signal[key]) for key in ("home_team", "away_team"))
+    if not home or not away or home == away:
         return None
     a, b = result
     if signal["prediction_type"] == "btts_yes":
@@ -111,7 +119,7 @@ def resolve(signal, matches):
         won = (a if target == home else b) > 0
     else:
         return None
-    return ("successful" if won else "failed", f"{a}:{b}", found[0]["id"])
+    return ("successful" if won else "failed", f"{a}:{b}", event_id)
 
 
 def access_diagnostic(response):
@@ -170,7 +178,7 @@ def deliver(db, bot, stop):
         except Exception as exc:
             response = getattr(exc, "response", None)
             if response is None or "message is not modified" not in response.text.lower():
-                logging.warning("Ruscore: повтор редактирования карточки %s позже", row["id"])
+                logging.warning("Результаты: повтор редактирования карточки %s позже", row["id"])
                 if getattr(response, "status_code", None) == 429:
                     break
                 continue
@@ -195,11 +203,31 @@ def check(db, key, stop, now, last):
         elif when <= now:
             when = minute(when)
             by_day[when.date()].append((when, row))
-    logging.info("Ruscore: ожидают=%d, дат для сверки=%d", len(rows), len(by_day))
+    logging.info("Результаты: ожидают=%d, дат для сверки=%d", len(rows), len(by_day))
+    archive = Archive(now, stop)
+    backup = bool(key)
     for day in sorted(by_day, reverse=True):
         if stop.is_set():
             break
         if day < now.date()-timedelta(days=1) and last.get(day) == now.date():
+            continue
+        pending = []
+        for when, row in by_day[day]:
+            match, reason = archive.lookup(when, row)
+            if stop.is_set():
+                return
+            result = outcome(row, *match) if match else None
+            if result and persist(db, row["id"], result):
+                logging.info("Mayscor #%s: %s — %s | %s %s | %s", row["id"],
+                             row["home_team"], row["away_team"], result[1], result[0], result[2])
+            elif not result:
+                logging.info("Mayscor #%s %s МСК %s — %s: %s", row["id"],
+                             when.strftime("%d.%m %H:%M"), row["home_team"], row["away_team"],
+                             reason if not match else "неизвестный прогноз")
+                if reason == "нет совпадения":
+                    pending.append((when, row))
+        last[day] = now.date()
+        if not pending or not backup:
             continue
         try:
             index = fixtures(fetch(day, key))
@@ -207,16 +235,16 @@ def check(db, key, stop, now, last):
             code = getattr(getattr(exc, "response", None), "status_code", None)
             logging.warning("Ruscore %s: %s HTTP=%s", day, type(exc).__name__, code)
             if code in (401, 403, 429):
-                break
+                backup = False
             continue
-        if any(index.get(t) and not candidates(r, index[t]) for t, r in by_day[day]):
+        if any(index.get(t) and not candidates(r, index[t]) for t, r in pending):
             try:
                 add_english(index, fixtures(fetch(day, key, "en")))
             except Exception as exc:
                 logging.warning("Ruscore %s: английские названия недоступны (%s), использую slug",
                                 day, type(exc).__name__)
         count = 0
-        for when, row in by_day[day]:
+        for when, row in pending:
             try:
                 games = index.get(when, [])
                 found = candidates(row, games)
@@ -240,19 +268,13 @@ def check(db, key, stop, now, last):
                 logging.info("Ruscore #%s: %s — %s | ID=%s | %s %s", row["id"],
                              row["home_team"], row["away_team"], result[2], result[1], result[0])
                 count += 1
-        logging.info("Ruscore %s: проверено=%d, закрыто=%d", day, len(by_day[day]), count)
-        last[day] = now.date()
+        logging.info("Ruscore %s: проверено=%d, закрыто=%d", day, len(pending), count)
         stop.wait(1)
 
 
 def run_results(db, token, stop):
     key = os.getenv("RUSCORE_API_KEY", "").strip()
-    if not key:
-        logging.warning("Ruscore: добавьте RUSCORE_API_KEY для проверки результатов")
-        return
-    if len(key) != 32 or not key.isascii() or not key.isalnum():
-        logging.warning("Ruscore: формат RUSCORE_API_KEY отличается от образца "
-                        "(32 латинские буквы и цифры). Проверьте кавычки и лишний текст.")
+    logging.info("Результаты: Mayscor основной, резерв Ruscore %s", "вкл" if key else "выкл")
     bot = TelegramBot(token)
     last = {}
     while not stop.is_set():
@@ -260,5 +282,6 @@ def run_results(db, token, stop):
             check(db, key, stop, datetime.now(MOSCOW), last)
             deliver(db, bot, stop)
         except Exception as exc:
-            logging.error("Ruscore: ошибка проверки %s", type(exc).__name__)
+            logging.error("Результаты: ошибка проверки %s", type(exc).__name__)
         stop.wait(1800)
+

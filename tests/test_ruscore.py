@@ -32,8 +32,9 @@ class TestResults(unittest.TestCase):
         self.assertIsNone(score(dict(GAME, score=GAME["score"]+[dict(type="penalties")])))
         self.assertIsNone(score(dict(GAME, score=[dict(type="overall", home="", away="")])))
 
+    @patch("app.mayscor.fetch", return_value=[])
     @patch("app.ruscore.fetch")
-    def test_retry(self, fetch):
+    def test_retry(self, fetch, primary):
         fetch.return_value = {"data": [{"sport": {"label": "football"}, "events": [GAME]}]}
         now = datetime.fromisoformat(TIME)
         stop = Mock()
@@ -105,3 +106,4 @@ class TestAccess(unittest.TestCase):
                 fetch(datetime.fromisoformat(TIME).date(), "SECRET")
         self.assertNotIn("SECRET", str(logs.output))
         get.assert_called_once()
+
