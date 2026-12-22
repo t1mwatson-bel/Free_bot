@@ -1,0 +1,25 @@
+{
+  "project_name": "Football Office",
+  "timezone": "Europe/Moscow",
+  "database": "data/football_office.db",
+  "strategy": {
+    "primary_market": "underdog_to_score_full_time",
+    "signal_basis": "underdog_win_odds_drop",
+    "first_half_strategy_enabled": false,
+    "automatic_betting_enabled": false,
+    "minimum_drop_percent": null,
+    "minimum_initial_underdog_odds": null,
+    "maximum_current_underdog_odds": null,
+    "require_goal_market_odds": true,
+    "notes": "Пороговые значения не заданы намеренно: их нельзя выдумывать."
+  },
+  "collector": {
+    "enabled": false,
+    "poll_interval_seconds": 60,
+    "request_timeout_seconds": 20
+  },
+  "office": {
+    "enabled": true,
+    "visual_agents_are_decorative": true
+  }
+}
