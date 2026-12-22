@@ -8,13 +8,13 @@
 <main><article><div class="line"><strong>Офис</strong><button id="pause">Пауза</button></div><canvas width="960" height="600" aria-label="Сотрудники за компьютерами и курьер"></canvas><div id="jobs"></div><p id="role"></p></article>
 <aside><div class="line"><strong>Матчи</strong><small id="count"></small></div><div id="games"></div><div id="detail"></div><div id="stats"></div></aside></main>
 <section><div class="line"><strong>Журнал смены</strong><small>МСК</small></div><div id="log"></div></section>
-<footer>v0.3　 /　 Локальный просмотр снимков · Без подключения к БК и Telegram · Астра и сотрудники — персонажи интерфейса</footer>
+<footer>v0.4　 /　 Football Office · Астра и сотрудники — персонажи интерфейса</footer>
 <script>
 const $=s=>document.querySelector(s),el=(tag,txt)=>{let n=document.createElement(tag);n.textContent=txt;return n},clock=()=>new Date().toLocaleTimeString('ru-RU',{timeZone:'Europe/Moscow'})
 function tick(){$('time').textContent=clock()+' МСК'}tick();setInterval(tick,1000)
 let roster=[['Сканер','Поиск просадок'],['Селекционер','Проверка условий стратегии'],['Наблюдатель','Счёт и события матча'],['Бухгалтер','Статистика и виртуальный банк'],['Менеджер','Сводка работы офиса'],['Астра','Главный аналитик · модель пока не подключена']]
 let desks=[[55,87],[150,87],[55,158],[150,158],[286,158],[286,87]],focus=5,paused=false,frame=0,selected=0,data=[],demo=true
-function jobs(i){focus=i;$('#role').textContent=roster[i].join(' · ');$('#jobs').replaceChildren(...roster.map(([n],j)=>{let b=el('button',n);b.className=i===j?'active':'';b.onclick=()=>jobs(j);return b}))}jobs(5)
+function jobs(i){focus=i;$('#role').textContent=roster[i].join(' · ');$('#jobs').replaceChildren(...roster.map(([n],j)=>{let b=el('button',n);b.className=i===j?'active':'';b.onclick=()=>{jobs(j);paint()};return b}))}jobs(5)
 
 const c=document.querySelector('canvas'),g=c.getContext('2d'),D='#091328',L='#c6fc68',C='#6de7ff',W='#edf5ff',pi=Math.PI,S=Math.sin
 function box(x,y,w,h,r,col){g.fillStyle=col;g.beginPath();g.roundRect(x,y,w,h,r);g.fill()}
@@ -41,7 +41,7 @@ start(-9+turn*5,-118+b);head(t,j,col,turn);end()
 box(-112,-44,224,59,19,'#101932');box(-112,-52,224,52,17,grad(-52,'#657c96','#354765',52));box(-100,0,200,3,2,col)
 box(-62,-37,71,20,6,D);for(let n=0;n<10;n++)box(-58+n*6.2,-31,4,7,1,'#778ea2')
 for(let d of [-1,1]){
-let wave=j===0&&d===-1?Math.max(0,S(t*pi/2))**3:0
+let wave=((j===0&&t-delivery<4)||(j===4&&t-resultAt<4)||j===0&&location.protocol==="file:")&&d===-1?Math.max(0,S(t*pi/2))**3:0
 let hx=-19+d*22+S(a*2)*4-wave*47,hy=-33+4*S(t*14+d*2+j)-wave*90
 line(-6+d*34,-73,d*57,-52-wave*26,15,'#99aec5');line(d*57,-52-wave*26,hx,hy,14,W);egg(hx,hy,11,10,col)}
 box(50,-49,12,25,4,'#122037');box(33,-29,51,6,3,D)
@@ -63,7 +63,7 @@ for(let y=236;y<600;y+=47)line(0,y,960,y,1,'#455977')
 for(let x=-2;x<=10;x++)line(x*120,212,x*180-240,600,1,'#455977')
 box(33,319,894,72,36,'#13253e');for(let x=55;x<916;x+=34)box(x,353,15,3,2,'#486584')
 worker(162,283,1,C,'Сканер',t,1.03);worker(798,283,2,'#ffb16d','Селекционер',t,1.03);worker(480,275,0,L,'ASTRA 6.3',t,1.17)
-let a=t*pi/2,x=480-322*Math.cos(a),q=t*pi*5
+let moving=location.protocol==="file:"||t-delivery<4, a=moving?(t-delivery)*pi/2:0,x=480-322*Math.cos(a),q=moving?t*pi*5:0
 start(x,375,0.53);g.scale(S(a)>=0?1:-1,1);egg(0,0,37,8,'#02081780')
 for(let d of [-1,1]){let u=d*S(q);line(0,-49,u*17,-28,12,W);line(u*17,-28,u*29-6,-7-12*Math.max(0,d*Math.cos(q)),11,'#90aec4');egg(u*29,-7-12*Math.max(0,d*Math.cos(q)),13,7,'#ffbf57')}
 start(0,-4*Math.abs(S(q)));box(-23,-87,46,48,17,W);start(2,-108,.83);head(t,3,'#ffbf57',1);end();box(9,-77,56,37,5,'#ffbf57');line(10,-76,37,-56,3,D);line(37,-56,64,-76,3,D);line(-15,-74,15,-52,13,'#abbfd3');egg(15,-52,10,9,W);end();end()
@@ -72,9 +72,10 @@ worker(162,551,3,'#f3a5cc','Наблюдатель',t,1.12);worker(480,551,4,'#b
 
 desks=[[480,275],[162,283],[798,283],[162,551],[480,551],[798,551]]
 const order=[5,0,1,2,3,4]
-c.onclick=ev=>{let b=c.getBoundingClientRect(),x=(ev.clientX-b.left)*960/b.width,y=(ev.clientY-b.top)*600/b.height;desks.forEach(([a,h],j)=>{if(Math.abs(x-a)<125&&y>h-175&&y<h+25)jobs(order[j])})}
+c.onclick=ev=>{let b=c.getBoundingClientRect(),x=(ev.clientX-b.left)*960/b.width,y=(ev.clientY-b.top)*600/b.height;desks.forEach(([a,h],j)=>{if(Math.abs(x-a)<125&&y>h-175&&y<h+25)(jobs(order[j]),paint())})}
+let delivery=-100,resultAt=-100
 function paint(){let saved=focus;focus=order.indexOf(saved);draw(frame/16);focus=saved}
-paint();setInterval(()=>{if(!paused)frame++;paint()},62.5)
+paint();setInterval(()=>{if(!paused)frame++;if(!paused)paint()},62.5)
 $('#pause').onclick=()=>{paused=!paused;$('#pause').textContent=paused?'Продолжить':'Пауза'}
 function log(msg){$('#log').prepend(el('p',clock()+'　'+msg));while($('#log').childElementCount>4)$('#log').lastChild.remove()}
 const name=x=>typeof x==='string'?x:x?.fullName||x?.name||x?.fullNameEng
@@ -90,5 +91,44 @@ function load(arr,d){demo=d;data=arr;$('#err').textContent='';$('#mode').textCon
 $('#demo').onclick=()=>load(['Север — Атлас','Орбита — Маяк','Вектор — Волна'].map((n,i)=>({opponent1:n.split(' — ')[0],opponent2:n.split(' — ')[1],scores:{fullScore:{sc1:i,sc2:1}},timer:{timeSec:1560+842*i},tabloStats:{'Удары':[5+i,4],'xG':[0.52,0.31]}})),true)
 $('input').onchange=async e=>{let f=e.target.files[0];if(!f)return;try{let root=JSON.parse(await f.text()),a=[],q=[root];while(q.length){let x=q.pop();if(!x||typeof x!=='object')continue;if(name(x.opponent1)&&name(x.opponent2)){if((x.sportId??x.sport?.id??x.sport?.sportId??1)==1&&!x.gameTypeId&&!x.period)a.push(x);continue}for(let k of Object.keys(x))if(k!=='subGamesForMainGame'&&typeof x[k]==='object')q.push(x[k])}
 if(!a.length)throw Error();load(a.reverse(),false)}catch{$('#err').textContent='Не удалось прочитать матчи с opponent1 и opponent2. Остались предыдущие данные.'}e.target.value=''}
-$('#demo').click()
+if(location.protocol==='file:') $('#demo').click()
+else {
+  $('nav div').hidden=true
+  $('nav div').style.display='none'
+  $('#mode').textContent='Подключение к офису…'
+  let last=null, chosen=null
+  const label=x=>x.home_team+' — '+x.away_team
+  const states={pending:'Ожидает результата',successful:'Успешно',failed:'Неуспешно'}
+  function openSignal(x){
+    chosen=x.id
+    for(const b of $('#games').children)b.classList.toggle('active',b.value===String(chosen))
+    $('#detail').textContent=label(x)+'\n'+(x.prediction_type==='btts_yes'?'Обе забьют — да':x.target_team+' забьёт минимум 1 гол')+'\n'+states[x.status]+' '+(x.final_score||'')
+  }
+  async function refresh(){
+    try{
+      const response=await fetch('/api/office',{cache:'no-store',signal:AbortSignal.timeout(8000)})
+      if(!response.ok)throw Error()
+      const rows=await response.json()
+      $('#mode').textContent='Публикации бота · обновлено в '+clock()+' МСК'
+      $('#err').textContent=''
+      if(JSON.stringify(rows)===JSON.stringify(last))return
+      if(last===null)log('Офис подключён · публикаций на табло: '+rows.length)
+      else for(const row of [...rows].reverse()){
+        const old=last.find(v=>v.id===row.id)
+        if(!old){delivery=frame/16;log('Опубликован прогноз · '+label(row));chosen=row.id}
+        else if(old.status!==row.status){resultAt=frame/16;log(label(row)+' · '+states[row.status])}
+      }
+      last=rows
+      $('#count').textContent='Последние: '+rows.length
+      $('#games').replaceChildren(...rows.map(x=>{
+        const b=el('button',label(x));b.value=x.id;b.onclick=()=>openSignal(x);return b
+      }))
+      if(rows.length)openSignal(rows.find(x=>x.id===chosen)||rows[0])
+      else $('#detail').textContent='Пока нет опубликованных прогнозов'
+    }catch{
+      $('#err').textContent='Нет связи с ботом. Повтор через 15 секунд.'
+    }finally{setTimeout(refresh,15000)}
+  }
+  refresh()
+}
 </script></html>

@@ -180,6 +180,13 @@ def main():
     )
     scanner_thread.start()
 
+    office = None
+    try:
+        from football_office.web import start_office
+        office = start_office(DATABASE_PATH)
+    except Exception:
+        logging.exception("Офис недоступен. Telegram-бот продолжает работу.")
+
     try:
         run_bot(
             BOT_TOKEN,
@@ -192,6 +199,9 @@ def main():
         logging.info("Остановка по команде")
     finally:
         stop_event.set()
+        if office is not None:
+            office.shutdown()
+            office.server_close()
         scanner_thread.join(timeout=10)
         logging.info("FOOTBALL INTELLIGENCE остановлен")
 
