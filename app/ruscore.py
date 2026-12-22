@@ -1,0 +1,185 @@
+"""Settlement for published forecasts only. Never log URLs with credentials."""
+import logging
+import os
+import re
+import unicodedata
+from collections import defaultdict
+from datetime import datetime, timezone, timedelta
+
+import requests
+
+from .scheduling import MOSCOW, kickoff_moscow_datetime
+from .telegram_bot import TelegramBot, format_signal_card
+
+URL = "https://api-statistics.ruscore.ru/v1/events"
+ALIASES = {"hoang anh gia lai": "gia lai"}
+
+
+def normalize(value):
+    name = unicodedata.normalize("NFKD", str(value or "").casefold())
+    name = "".join(c for c in name if not unicodedata.combining(c))
+    name = " ".join(re.findall(r"[a-z0-9а-я]+", name))
+    name = name.removeprefix("fc ").removesuffix(" fc")
+    return ALIASES.get(name, name)
+
+
+def names(team):
+    return {normalize(team.get(k)) for k in ("name", "slug")} - {""}
+
+
+def fixtures(payload):
+    index = defaultdict(list)
+    for group in payload["data"]:
+        if group.get("sport", {}).get("label") != "football":
+            continue
+        for match in group["events"]:
+            dt = datetime.fromisoformat(match["time"].replace("Z", "+00:00"))
+            if dt.tzinfo and match.get("id"):
+                index[dt.astimezone(MOSCOW)].append(match)
+    return index
+
+
+def score(match):
+    status = match["status"]
+    if status.get("label") != "ended" or status.get("isLive") is not False:
+        return None
+    rows = match["score"]
+    if any(r["type"] not in ("overall", "regular_period") for r in rows):
+        return None
+    def pairs(kind):
+        result = []
+        for r in rows:
+            if r["type"] == kind:
+                values = [str(r.get(side)) for side in ("home", "away")]
+                if not all(re.fullmatch("[0-9]{1,2}", v) for v in values):
+                    return []
+                result.append(tuple(map(int, values)))
+        return result
+    total, halves = pairs("overall"), pairs("regular_period")
+    if len(total) != 1:
+        return None
+    if len(rows) == 1 or (len(halves) == 2 and len(rows) == 3 and
+                          tuple(map(sum, zip(*halves))) == total[0]):
+        return total[0]
+    return None
+
+
+def resolve(signal, matches):
+    home, away = (normalize(signal[key]) for key in ("home_team", "away_team"))
+    if not home or not away or home == away:
+        return None
+    found = [m for m in matches if home in names(m["home"]) and away in names(m["away"])]
+    if len(found) != 1:
+        return None
+    result = score(found[0])
+    if result is None:
+        return None
+    a, b = result
+    if signal["prediction_type"] == "btts_yes":
+        won = a > 0 and b > 0
+    elif signal["prediction_type"] == "team_goal":
+        target = normalize(signal["target_team"])
+        if target not in (home, away):
+            return None
+        won = (a if target == home else b) > 0
+    else:
+        return None
+    return ("successful" if won else "failed", f"{a}:{b}", found[0]["id"])
+
+
+def fetch(day, key):
+    response = requests.get(URL, params=dict(app_id="ruscore", api_key=key,
+        lang="ru", tz="Europe/Moscow", sport=1, date=day.isoformat()),
+        timeout=(5, 15), allow_redirects=False)
+    response.raise_for_status()
+    return response.json()
+
+
+def persist(db, sid, result):
+    status, final, event = result
+    with db.connect() as con:
+        updated = con.execute("""UPDATE signals SET status=?, final_score=?, settled_at=?
+          WHERE id=? AND status='pending' AND sent_at IS NOT NULL""",
+          (status, final, datetime.now(timezone.utc).isoformat(), sid))
+        if not updated.rowcount:
+            return False
+        con.execute("INSERT INTO ruscore_results(signal_id,event_id) VALUES(?,?)", (sid,event))
+    return True
+
+
+def deliver(db, bot, stop):
+    with db.connect() as con:
+        rows = con.execute("""SELECT s.* FROM signals s JOIN ruscore_results r
+            ON s.id=r.signal_id WHERE r.edited=0 ORDER BY s.id""").fetchall()
+    for row in rows:
+        if stop.is_set():
+            return
+        try:
+            bot.edit_message(row["telegram_chat_id"], row["telegram_message_id"],
+                             format_signal_card(dict(row)))
+        except Exception as exc:
+            response = getattr(exc, "response", None)
+            if response is None or "message is not modified" not in response.text.lower():
+                logging.warning("Ruscore: повтор редактирования карточки %s позже", row["id"])
+                if getattr(response, "status_code", None) == 429:
+                    break
+                continue
+        with db.connect() as con:
+            con.execute("UPDATE ruscore_results SET edited=1 WHERE signal_id=?", (row["id"],))
+        if stop.wait(1.1):
+            break
+
+
+def check(db, key, stop, now, last):
+    by_day = defaultdict(list)
+    with db.connect() as con:
+        con.execute("""CREATE TABLE IF NOT EXISTS ruscore_results(
+          signal_id INTEGER PRIMARY KEY,event_id INTEGER NOT NULL,edited INTEGER DEFAULT 0)""")
+        rows = con.execute("""SELECT * FROM signals WHERE status='pending'
+            AND sent_at IS NOT NULL AND telegram_message_id IS NOT NULL
+            AND telegram_chat_id IS NOT NULL""").fetchall()
+    for row in rows:
+        when = kickoff_moscow_datetime(row["kickoff_text"])
+        if when and when <= now:
+            by_day[when.date()].append((when, row))
+    logging.info("Ruscore: ожидают=%d, дат для сверки=%d", len(rows), len(by_day))
+    for day in sorted(by_day, reverse=True):
+        if stop.is_set():
+            break
+        if day < now.date()-timedelta(days=1) and last.get(day) == now.date():
+            continue
+        try:
+            index = fixtures(fetch(day, key))
+        except Exception as exc:
+            code = getattr(getattr(exc, "response", None), "status_code", None)
+            logging.warning("Ruscore %s: %s HTTP=%s", day, type(exc).__name__, code)
+            if code in (401, 403, 429):
+                break
+            continue
+        count = 0
+        for when, row in by_day[day]:
+            try:
+                result = resolve(row, index.get(when, []))
+            except (TypeError, KeyError, ValueError, AttributeError):
+                result = None
+            if result and persist(db, row["id"], result):
+                count += 1
+        logging.info("Ruscore %s: проверено=%d, закрыто=%d", day, len(by_day[day]), count)
+        last[day] = now.date()
+        stop.wait(1)
+
+
+def run_results(db, token, stop):
+    key = os.getenv("RUSCORE_API_KEY", "").strip()
+    if not key:
+        logging.warning("Ruscore: добавьте RUSCORE_API_KEY для проверки результатов")
+        return
+    bot = TelegramBot(token)
+    last = {}
+    while not stop.is_set():
+        try:
+            check(db, key, stop, datetime.now(MOSCOW), last)
+            deliver(db, bot, stop)
+        except Exception as exc:
+            logging.error("Ruscore: ошибка проверки %s", type(exc).__name__)
+        stop.wait(1800)

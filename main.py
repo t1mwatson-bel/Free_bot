@@ -179,6 +179,10 @@ def main():
         daemon=True,
     )
     scanner_thread.start()
+    from app.ruscore import run_results
+    results_thread = threading.Thread(target=run_results, args=(db, BOT_TOKEN, stop_event),
+                                      name="ruscore-results", daemon=True)
+    results_thread.start()
 
     office = None
     try:
@@ -202,9 +206,11 @@ def main():
         if office is not None:
             office.shutdown()
             office.server_close()
+        results_thread.join(timeout=5)
         scanner_thread.join(timeout=10)
         logging.info("FOOTBALL INTELLIGENCE остановлен")
 
 
 if __name__ == "__main__":
     main()
+
