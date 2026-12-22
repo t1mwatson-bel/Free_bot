@@ -13,7 +13,7 @@ MAX_BALANCED_ODDS_RATIO = 1.20
 FEED_PATH = "/service-api/main-line-feed/v3/games1x2"
 FEED_PARAMS = {
     "cfView": 3,
-    "count": 40,
+    "count": 500,
     "fcountry": 1,
     "gr": 2336,
     "grMode": 4,
@@ -109,9 +109,24 @@ def fetch_prematch_games(base_url=None, session=None):
     )).rstrip("/") + "/"
     url = urljoin(base, FEED_PATH.lstrip("/"))
     client = session or requests.Session()
+    try:
+        games = _request_games(client, url, base, FEED_PARAMS)
+    except (requests.RequestException, ValueError) as exc:
+        logging.warning("БК: запрос 500 матчей не удался (%s)", type(exc).__name__)
+        games = []
+    limit = FEED_PARAMS["count"]
+    if not games:
+        limit = 40
+        logging.warning("БК: повторяю запрос с лимитом 40")
+        games = _request_games(client, url, base, dict(FEED_PARAMS, count=limit))
+    logging.info("БК: лимит=%d, получено матчей=%d", limit, len(games))
+    return games
+
+
+def _request_games(client, url, base, params):
     response = client.get(
         url,
-        params=FEED_PARAMS,
+        params=params,
         headers={
             "User-Agent": (
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -140,6 +155,7 @@ def find_match_odds(candidate, games):
     if "" in wanted or len(wanted) != 2:
         return None
 
+    found = 0
     matches = []
     for game in games or []:
         if not isinstance(game, dict):
@@ -150,12 +166,20 @@ def find_match_odds(candidate, games):
         }
         if teams != wanted:
             continue
+        found += 1
         p1, p2 = extract_p1_p2(game)
         if p1 is not None and p2 is not None:
             matches.append(BookmakerOdds(p1, p2))
 
     # Do not guess if the same pair appears more than once in the feed.
-    return matches[0] if len(matches) == 1 else None
+    if len(matches) == 1:
+        return matches[0]
+    reason = ("линия пуста или недоступна" if not games else
+              "нет совпадения по названиям" if not found else
+              "нет пары П1/П2" if not matches else "несколько совпадений с П1/П2")
+    logging.info("БК: %s — %s | %s | оставлен прогноз на гол команды",
+                 candidate.home_team, candidate.away_team, reason)
+    return None
 
 
 def choose_prediction(candidate, games, max_ratio=MAX_BALANCED_ODDS_RATIO):
@@ -167,5 +191,7 @@ def choose_prediction(candidate, games, max_ratio=MAX_BALANCED_ODDS_RATIO):
     if odds and is_balanced_odds(odds.p1_odds, odds.p2_odds, max_ratio):
         return "btts_yes", odds.p1_odds, odds.p2_odds
     if odds:
+        logging.info("БК: %s — %s | П1=%.2f П2=%.2f | оставлен прогноз на гол команды",
+                     candidate.home_team, candidate.away_team, odds.p1_odds, odds.p2_odds)
         return "team_goal", odds.p1_odds, odds.p2_odds
     return "team_goal", None, None
