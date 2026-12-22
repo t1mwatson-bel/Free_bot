@@ -80,3 +80,28 @@ class TestTeamNames(unittest.TestCase):
         t = datetime.fromisoformat(TIME)
         self.assertEqual(minute(t), minute(t.replace(second=46)))
         self.assertNotEqual(minute(t), minute(t.replace(minute=1)))
+
+
+class TestAccess(unittest.TestCase):
+    def test_denial_is_safe(self):
+        from app.ruscore import access_diagnostic
+        response = Mock(headers={"Content-Type": "application/json"},
+                        content=b'{"error":"Invalid API key: SECRET"}')
+        self.assertEqual(access_diagnostic(response), "JSON, ключ отклонён")
+        response.headers = {"Content-Type": "text/html"}
+        response.content = b"<html>Forbidden SECRET</html>"
+        self.assertEqual(access_diagnostic(response), "HTML, нет распознанной причины")
+
+    @patch("app.ruscore.requests.get")
+    def test_refused(self, get):
+        import requests
+        from app.ruscore import fetch
+        response = requests.Response()
+        response.status_code = 403
+        response._content = b"invalid api_key: SECRET"
+        get.return_value = response
+        with self.assertLogs(level="WARNING") as logs:
+            with self.assertRaises(requests.HTTPError):
+                fetch(datetime.fromisoformat(TIME).date(), "SECRET")
+        self.assertNotIn("SECRET", str(logs.output))
+        get.assert_called_once()

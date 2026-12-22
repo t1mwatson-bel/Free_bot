@@ -114,10 +114,33 @@ def resolve(signal, matches):
     return ("successful" if won else "failed", f"{a}:{b}", found[0]["id"])
 
 
+def access_diagnostic(response):
+    """Only return fixed labels, never server text, headers or query strings."""
+    mime = response.headers.get("Content-Type", "").lower()
+    kind = "JSON" if "json" in mime else "HTML" if "html" in mime else "other"
+    body = response.content[:4096].decode("utf-8", "ignore").casefold()
+    markers = (
+        ("ключ отклонён", ("invalid api key", "invalid api_key", "invalid_api_key",
+                           "api key is invalid", "неверный ключ")),
+        ("ключ отсутствует", ("missing api key", "api key is required")),
+        ("ключ истёк", ("api key expired", "expired api key")),
+        ("ограничение IP", ("ip not allowed", "ip is not allowed", "ip blocked")),
+        ("ограничение источника", ("invalid origin", "invalid referer", "domain not allowed")),
+        ("лимит запросов", ("rate limit exceeded", "too many requests")),
+        ("проверка браузера", ("cf-chl-", "captcha", "just a moment...")),
+    )
+    reason = next((label for label, terms in markers if any(t in body for t in terms)),
+                  "нет распознанной причины")
+    return f"{kind}, {reason}"
+
+
 def fetch(day, key, lang="ru"):
     response = requests.get(URL, params=dict(app_id="ruscore", api_key=key,
         lang=lang, tz="Europe/Moscow", sport=1, date=day.isoformat()),
         timeout=(5, 15), allow_redirects=False)
+    if response.status_code in (401, 403, 429):
+        logging.warning("Ruscore HTTP=%s (%s): %s", response.status_code, lang,
+                        access_diagnostic(response))
     response.raise_for_status()
     return response.json()
 
@@ -227,6 +250,9 @@ def run_results(db, token, stop):
     if not key:
         logging.warning("Ruscore: добавьте RUSCORE_API_KEY для проверки результатов")
         return
+    if len(key) != 32 or not key.isascii() or not key.isalnum():
+        logging.warning("Ruscore: формат RUSCORE_API_KEY отличается от образца "
+                        "(32 латинские буквы и цифры). Проверьте кавычки и лишний текст.")
     bot = TelegramBot(token)
     last = {}
     while not stop.is_set():
