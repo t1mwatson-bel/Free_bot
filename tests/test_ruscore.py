@@ -58,3 +58,25 @@ class TestResults(unittest.TestCase):
             fetch.assert_called_once()
             self.assertEqual(bot.edit_message.call_count, 2)
             self.assertIn("1:0", bot.edit_message.call_args.args[2])
+
+
+class TestTeamNames(unittest.TestCase):
+    def test_translation(self):
+        from app.ruscore import add_english, fixtures
+        def feed(home, away, first=42):
+            event = dict(GAME, home=dict(id=first, name=home), away=dict(id=43, name=away))
+            return fixtures({"data": [{"sport": {"label": "football"}, "events": [event]}]})
+        index = feed("Хозяева", "Гости")
+        row = dict(SIGNAL, home_team="North Utd U21", away_team="West", target_team="West")
+        games = next(iter(index.values()))
+        add_english(index, feed("North United U-21", "West FC", 99))
+        self.assertIsNone(resolve(row, games))
+        add_english(index, feed("North United U-21", "West FC"))
+        self.assertEqual(resolve(row, games)[0], "failed")
+        self.assertIsNone(resolve(dict(row, home_team="North Utd"), games))
+
+    def test_same_minute(self):
+        from app.ruscore import minute
+        t = datetime.fromisoformat(TIME)
+        self.assertEqual(minute(t), minute(t.replace(second=46)))
+        self.assertNotEqual(minute(t), minute(t.replace(minute=1)))

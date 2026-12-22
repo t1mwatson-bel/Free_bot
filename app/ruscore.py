@@ -19,12 +19,32 @@ def normalize(value):
     name = unicodedata.normalize("NFKD", str(value or "").casefold())
     name = "".join(c for c in name if not unicodedata.combining(c))
     name = " ".join(re.findall(r"[a-z0-9а-я]+", name))
-    name = name.removeprefix("fc ").removesuffix(" fc")
+    name = re.sub(r"\bu (\d{1,2})\b", r"u\1", name)
+    name = re.sub(r"\bunited\b", "utd", name)
+    name = re.sub(r"^(?:fc|fk|f c|фк) | (?:fc|fk|f c|фк)$", "", name)
     return ALIASES.get(name, name)
 
 
 def names(team):
-    return {normalize(team.get(k)) for k in ("name", "slug")} - {""}
+    return {normalize(team.get(k)) for k in ("name", "slug", "name_en", "slug_en")} - {""}
+
+
+def minute(dt):
+    return dt.astimezone(MOSCOW).replace(second=0, microsecond=0)
+
+
+def add_english(index, translated):
+    # Only add names to the same event, kickoff and ordered pair of team IDs.
+    for when, events in index.items():
+        by_id = {m["id"]: m for m in translated.get(when, [])}
+        for m in events:
+            other = by_id.get(m["id"])
+            if not other or not all(m[k].get("id") and m[k]["id"] == other[k].get("id")
+                                    for k in ("home", "away")):
+                continue
+            for k in ("home", "away"):
+                for field in ("name", "slug"):
+                    m[k][field + "_en"] = other[k].get(field)
 
 
 def fixtures(payload):
@@ -33,9 +53,11 @@ def fixtures(payload):
         if group.get("sport", {}).get("label") != "football":
             continue
         for match in group["events"]:
+            if not all(isinstance(match.get(k), dict) for k in ("home", "away")):
+                continue
             dt = datetime.fromisoformat(match["time"].replace("Z", "+00:00"))
             if dt.tzinfo and match.get("id"):
-                index[dt.astimezone(MOSCOW)].append(match)
+                index[minute(dt)].append(match)
     return index
 
 
@@ -64,11 +86,16 @@ def score(match):
     return None
 
 
-def resolve(signal, matches):
+def candidates(signal, matches):
     home, away = (normalize(signal[key]) for key in ("home_team", "away_team"))
     if not home or not away or home == away:
-        return None
-    found = [m for m in matches if home in names(m["home"]) and away in names(m["away"])]
+        return []
+    return [m for m in matches if home in names(m["home"]) and away in names(m["away"])]
+
+
+def resolve(signal, matches):
+    found = candidates(signal, matches)
+    home, away = (normalize(signal[key]) for key in ("home_team", "away_team"))
     if len(found) != 1:
         return None
     result = score(found[0])
@@ -87,9 +114,9 @@ def resolve(signal, matches):
     return ("successful" if won else "failed", f"{a}:{b}", found[0]["id"])
 
 
-def fetch(day, key):
+def fetch(day, key, lang="ru"):
     response = requests.get(URL, params=dict(app_id="ruscore", api_key=key,
-        lang="ru", tz="Europe/Moscow", sport=1, date=day.isoformat()),
+        lang=lang, tz="Europe/Moscow", sport=1, date=day.isoformat()),
         timeout=(5, 15), allow_redirects=False)
     response.raise_for_status()
     return response.json()
@@ -140,7 +167,10 @@ def check(db, key, stop, now, last):
             AND telegram_chat_id IS NOT NULL""").fetchall()
     for row in rows:
         when = kickoff_moscow_datetime(row["kickoff_text"])
-        if when and when <= now:
+        if not when:
+            logging.warning("Ruscore #%s: не распознано время начала", row["id"])
+        elif when <= now:
+            when = minute(when)
             by_day[when.date()].append((when, row))
     logging.info("Ruscore: ожидают=%d, дат для сверки=%d", len(rows), len(by_day))
     for day in sorted(by_day, reverse=True):
@@ -156,13 +186,36 @@ def check(db, key, stop, now, last):
             if code in (401, 403, 429):
                 break
             continue
+        if any(index.get(t) and not candidates(r, index[t]) for t, r in by_day[day]):
+            try:
+                add_english(index, fixtures(fetch(day, key, "en")))
+            except Exception as exc:
+                logging.warning("Ruscore %s: английские названия недоступны (%s), использую slug",
+                                day, type(exc).__name__)
         count = 0
         for when, row in by_day[day]:
             try:
-                result = resolve(row, index.get(when, []))
+                games = index.get(when, [])
+                found = candidates(row, games)
+                result = resolve(row, games)
+                if not result:
+                    if not games:
+                        reason = "нет матчей в эту минуту"
+                    elif not found:
+                        pairs = ["%s / %s" % (m["home"].get("slug"), m["away"].get("slug"))
+                                 for m in games[:5]]
+                        reason = "названия не совпали, Ruscore: " + "; ".join(pairs)
+                    elif len(found) > 1:
+                        reason = "несколько совпадений"
+                    else:
+                        reason = "статус %s, расчёт отложен" % found[0]["status"].get("label")
+                    logging.info("Ruscore #%s %s МСК %s — %s: %s", row["id"],
+                                 when.strftime("%d.%m %H:%M"), row["home_team"], row["away_team"], reason)
             except (TypeError, KeyError, ValueError, AttributeError):
                 result = None
             if result and persist(db, row["id"], result):
+                logging.info("Ruscore #%s: %s — %s | ID=%s | %s %s", row["id"],
+                             row["home_team"], row["away_team"], result[2], result[1], result[0])
                 count += 1
         logging.info("Ruscore %s: проверено=%d, закрыто=%d", day, len(by_day[day]), count)
         last[day] = now.date()
