@@ -15,6 +15,9 @@ LETTERS = str.maketrans(dict(zip(
 )))
 # Whole names only. Do not remove youth, reserve or women's identifiers.
 ALIASES = {
+    "khart of layons": "heart of lions", "khart of layonz": "heart of lions",
+    "khart of lions": "heart of lions", "khart of lionz": "heart of lions",
+    "debibi utd": "debibi",
     "al shamal": "shamal", "umm salal sc": "umm salal",
     "redditch utd": "redditch",
     "uorchester": "worcester city",
@@ -31,7 +34,7 @@ def canonical(value):
     name = " ".join(re.findall(r"[a-z0-9]+", name))
     name = re.sub(r"^(?:fc|fk|f c) | (?:fc|fk|f c)$", "", name)
     name = re.sub(r"\bu (\d{1,2})\b", r"u\1", name)
-    name = re.sub(r"\bunited\b", "utd", name)
+    name = re.sub(r"\b(united|yunayted)\b", "utd", name)
     return ALIASES.get(name, name)
 
 
@@ -73,6 +76,7 @@ class Archive:
         self.now, self.stop = now, stop
         self.days = {}
         self.blocked = False
+        self.failed = set()
 
     def load(self, day):
         if day in self.days or self.blocked or self.stop.is_set():
@@ -83,10 +87,14 @@ class Archive:
         try:
             games = fetch(offset)
             self.days[day] = list(games)
+            if not any(kickoff(game) and kickoff(game).date() == day for game in games):
+                self.failed.add(day)
+                logging.warning("Mayscor date=%s: нет игр за %s МСК", offset, day)
             logging.info("Mayscor date=%s: матчей=%d", offset, len(games))
         except (requests.RequestException, ValueError) as exc:
             code = getattr(getattr(exc, "response", None), "status_code", None)
             self.blocked = code in (401, 403, 429)
+            self.failed.add(day)
             self.days[day] = []
             logging.warning("Mayscor date=%s: %s HTTP=%s", offset, type(exc).__name__, code)
 
@@ -101,12 +109,19 @@ class Archive:
         if not all(pair) or pair[0] == pair[1]:
             return None, "некорректная пара"
         found = {}
+        at_time = set()
+        similar = set()
         for games in self.days.values():
             for game in games:
-                if kickoff(game) != when:
+                dt = kickoff(game)
+                if dt is None or dt.date() != day:
                     continue
                 names = tuple(canonical(game.get("command"+s+"_name")) for s in "AB")
-                if names != pair:
+                if dt == when:
+                    at_time.add(game.get("id"))
+                if pair[0] == names[0] or pair[1] == names[1]:
+                    similar.add(f"{dt:%H:%M} {game.get('commandA_name')} — {game.get('commandB_name')}")
+                if dt != when or names != pair:
                     continue
                 event = game.get("id")
                 result = final(game, self.now)
@@ -114,6 +129,15 @@ class Archive:
                     return None, "разные результаты"
                 found[event] = result
         if not found:
+            if day in self.failed or day not in self.days:
+                reason = "архив за дату недоступен"
+            elif not at_time:
+                reason = "нет игр в эту минуту"
+            else:
+                reason = f"игр в эту минуту: {len(at_time)}, названия не совпали"
+            if similar:
+                reason += ", варианты: " + "; ".join(sorted(similar)[:3])
+            logging.info("Mayscor %s / %s: %s", *pair, reason)
             return None, "нет совпадения"
         if len(found) != 1:
             return None, "несколько совпадений"

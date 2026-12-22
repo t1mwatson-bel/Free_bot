@@ -8,7 +8,7 @@ from datetime import datetime, timezone, timedelta
 
 import requests
 
-from .mayscor import Archive
+from .mayscor import Archive, canonical
 
 from .scheduling import MOSCOW, kickoff_moscow_datetime
 from .telegram_bot import TelegramBot, format_signal_card
@@ -24,7 +24,7 @@ def normalize(value):
     name = re.sub(r"\bu (\d{1,2})\b", r"u\1", name)
     name = re.sub(r"\bunited\b", "utd", name)
     name = re.sub(r"^(?:fc|fk|f c|фк) | (?:fc|fk|f c|фк)$", "", name)
-    return ALIASES.get(name, name)
+    return ALIASES.get(name, canonical(name))
 
 
 def names(team):
@@ -226,7 +226,9 @@ def check(db, key, stop, now, last):
                              reason if not match else "неизвестный прогноз")
                 if reason == "нет совпадения":
                     pending.append((when, row))
-        last[day] = now.date()
+        # A failed download must not suppress the next archive check for 24 hours.
+        if day in archive.days and day not in archive.failed:
+            last[day] = now.date()
         if not pending or not backup:
             continue
         try:

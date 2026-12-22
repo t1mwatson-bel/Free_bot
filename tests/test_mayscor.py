@@ -72,3 +72,27 @@ class TestMayscor(TestCase):
             backup.assert_called_once()
             bot.edit_message.assert_called_once()
             self.assertIn("0:0", bot.edit_message.call_args.args[2])
+
+    def test_ghana_variants(self):
+        from app.ruscore import resolve
+        when = datetime(2026, 12, 20, 18, tzinfo=MOSCOW)
+        signal = dict(SIGNAL, home_team="Heart of Lions", away_team="Debibi", target_team="Debibi")
+        game = dict(GAME, id="example", time=str(int(when.timestamp())), endTime="",
+                    commandA_name="Харт оф Лайонс", commandB_name="Дебиби Юнайтед",
+                    commandA_score="2", commandB_score="1")
+        archive = Archive(NOW, self.stop)
+        archive.days[when.date()] = [game]
+        match, _ = archive.lookup(when, signal)
+        self.assertEqual(outcome(signal, *match)[:2], ("successful", "2:1"))
+        self.assertIsNone(archive.lookup(when, dict(signal, away_team="Debibi U21"))[0])
+        self.assertIsNone(archive.lookup(when, dict(signal, home_team="Hearts of Oak"))[0])
+        self.assertIsNone(archive.lookup(when + timedelta(hours=1), signal)[0])
+        event = dict(id=1, home=dict(slug="heart-of-lions"), away=dict(name="Debibi United FC"),
+                     status=dict(label="ended", isLive=False), score=[dict(type="overall",home=2,away=1)])
+        self.assertEqual(resolve(signal, [event])[0], "successful")
+
+    @patch("app.mayscor.fetch", side_effect=requests.Timeout())
+    def test_archive_timeout(self, fetch):
+        archive = Archive(NOW, self.stop)
+        self.assertIsNone(archive.lookup(WHEN, SIGNAL)[0])
+        self.assertIn(WHEN.date(), archive.failed)
