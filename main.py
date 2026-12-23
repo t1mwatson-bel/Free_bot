@@ -6,12 +6,10 @@ from zoneinfo import ZoneInfo
 from app.config import (
     ADMIN_CHAT_ID,
     BOT_TOKEN,
-    BOOKMAKER_BASE_URL,
     DATABASE_PATH,
     ODDSPORTAL_URL,
     SIGNAL_CHAT_ID,
 )
-from app.bookmaker import choose_prediction, fetch_prematch_games
 from app.database import Database
 from app.oddsportal import fetch_candidates
 from app.scheduling import kickoff_moscow_date, next_daily_run
@@ -55,52 +53,23 @@ def scanner(db: Database, stop_event: threading.Event):
                 if kickoff_moscow_date(candidate.kickoff_text) == target_date
             ]
             excluded = len(candidates) - len(today_candidates)
-            # Check bookmaker odds only after OddsPortal has found the match.
-            # On feed failure or no exact fixture match, keep the original forecast.
-            bookmaker_games = []
-            if today_candidates:
-                try:
-                    bookmaker_games = fetch_prematch_games(BOOKMAKER_BASE_URL)
-                    logging.info("Прематч-линия БК загружена: матчей=%d", len(bookmaker_games))
-                except Exception:
-                    logging.exception(
-                        "Не удалось загрузить прематч-линию БК; "
-                        "оставляю первоначальные прогнозы"
-                    )
 
             stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
             new_signals = 0
-            btts_predictions = 0
 
             for candidate in today_candidates:
                 db.save_snapshot(candidate, stamp)
-                prediction_type, p1_odds, p2_odds = choose_prediction(
-                    candidate, bookmaker_games
-                )
-                if prediction_type == "btts_yes":
-                    btts_predictions += 1
-                    logging.info(
-                        "П1/П2 близки для %s — %s: %.2f / %.2f; "
-                        "прогноз заменён на ОБЕ ЗАБЬЮТ — ДА",
-                        candidate.home_team, candidate.away_team, p1_odds, p2_odds,
-                    )
-                if db.create_signal(
-                    candidate, stamp,
-                    prediction_type=prediction_type,
-                    p1_odds=p1_odds,
-                    p2_odds=p2_odds,
-                ) is not None:
+                if db.create_signal(candidate, stamp) is not None:
                     new_signals += 1
 
             logging.info(
                 "Результат поиска: найдено кандидатов=%d; "
                 "матчей на сегодня=%d; другие даты/неизвестная дата=%d; "
-                "новых прогнозов=%d; прогнозов ОЗ после проверки БК=%d",
+                "новых прогнозов=%d",
                 len(candidates),
                 len(today_candidates),
                 excluded,
                 new_signals,
-                btts_predictions,
             )
 
             if candidates:
