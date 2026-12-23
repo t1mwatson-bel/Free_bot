@@ -1,4 +1,4 @@
-"""Daily scan scheduling and OddsPortal kickoff date parsing."""
+"""Two-hour scan scheduling and OddsPortal kickoff date parsing."""
 import re
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -25,20 +25,12 @@ def kickoff_moscow_date(kickoff_text):
 
 
 def next_daily_run(now=None):
-    """Return the next scheduled Moscow scan: 00:05 or 09:00."""
+    """Return the next scheduled Moscow scan: every even hour at :05."""
     current = now or datetime.now(MOSCOW)
     if current.tzinfo is None:
         current = current.replace(tzinfo=MOSCOW)
     else:
         current = current.astimezone(MOSCOW)
 
-    today_runs = [
-        current.replace(hour=0, minute=5, second=0, microsecond=0),
-        current.replace(hour=9, minute=0, second=0, microsecond=0),
-    ]
-    for target in today_runs:
-        if target > current:
-            return target
-    return (current + timedelta(days=1)).replace(
-        hour=0, minute=5, second=0, microsecond=0
-    )
+    slot = current.replace(hour=current.hour // 2 * 2, minute=5, second=0, microsecond=0)
+    return slot if current < slot else slot + timedelta(hours=2)

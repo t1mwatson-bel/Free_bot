@@ -96,3 +96,28 @@ class TestMayscor(TestCase):
         archive = Archive(NOW, self.stop)
         self.assertIsNone(archive.lookup(WHEN, SIGNAL)[0])
         self.assertIn(WHEN.date(), archive.failed)
+
+    @patch("app.ruscore.fetch")
+    @patch("app.mayscor.fetch")
+    def test_expired_result_is_neutral_and_stays_closed_after_restart(self, primary, backup):
+        with TemporaryDirectory() as tmp:
+            db = Database(Path(tmp)/"db")
+            db.initialize()
+            with db.connect() as con:
+                con.execute("""INSERT INTO signals(event_key,home_team,away_team,
+                    selection,target_team,kickoff_text,created_at,sent_at,
+                    telegram_chat_id,telegram_message_id)
+                    VALUES('a','Umm-Salal','Shamal','P2','Shamal','t1797858000','x','x','channel',1)""")
+            bot = Mock()
+            for hours in (48, 49):
+                check(db, "test", self.stop, WHEN + timedelta(hours=hours), {})
+                deliver(db, bot, self.stop)
+            primary.assert_not_called()
+            backup.assert_not_called()
+            bot.edit_message.assert_called_once()
+            self.assertIn("НЕ ПОДТВЕРЖДЁН", bot.edit_message.call_args.args[2])
+            stats = db.get_stats()
+            self.assertEqual(stats["unverified"], 1)
+            self.assertEqual(stats["successful"] + stats["failed"] + stats["pending"], 0)
+            self.assertIsNone(db.get_signal(1)["final_score"])
+            self.assertTrue(db.settle_signal(1, "failed", "0:0", "manual"))

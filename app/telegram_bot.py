@@ -42,6 +42,9 @@ def format_signal_card(signal: dict) -> str:
             f"✅ <b>{result_label}</b>\n"
             f"🏁 Итоговый счёт: <b>{escape(str(signal.get('final_score') or '—'))}</b>"
         )
+    elif status == "unverified":
+        header = "⚪ <b>РЕЗУЛЬТАТ НЕ ПОДТВЕРЖДЁН</b>"
+        footer = "Автопроверка завершена. В проходимости не учитывается."
     elif status == "failed":
         header = "🔴 <b>ПРОГНОЗ НЕ СБЫЛСЯ</b>"
         result_label = (
@@ -115,6 +118,7 @@ def format_stats(stats: dict, title: str) -> str:
         f"Успешные: <b>{stats['successful']}</b>\n"
         f"Неуспешные: <b>{stats['failed']}</b>\n"
         f"Ожидают результата: <b>{stats['pending']}</b>\n"
+        f"Без подтверждённого счёта: <b>{stats.get('unverified', 0)}</b>\n"
         f"Сняты с публикации: <b>{stats.get('suppressed', 0)}</b>\n"
         f"Success rate: <b>{stats['success_rate']:.1f}%</b>"
     )

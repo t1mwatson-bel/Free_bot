@@ -28,11 +28,11 @@ MOSCOW = ZoneInfo("Europe/Moscow")
 def scanner(db: Database, stop_event: threading.Event):
     # Separate HTTP session from the Telegram polling thread.
     publisher = TelegramBot(BOT_TOKEN, database=db, signal_chat_id=SIGNAL_CHAT_ID)
-    # Catch up immediately on process start; subsequent scans run at 00:05 and 09:00 MSK.
+    # Catch up immediately on process start; subsequent scans run at two-hour intervals on the Moscow clock.
     next_run = datetime.now(MOSCOW)
     logging.info(
         "Планировщик запущен: выполняю проверку матчей на сегодня; "
-        "далее ежедневно в 00:05 и 09:00 МСК",
+        "далее каждые 2 часа с 00:05 МСК",
     )
 
     while not stop_event.is_set():
@@ -44,7 +44,7 @@ def scanner(db: Database, stop_event: threading.Event):
 
         target_date = now.date()
         logging.info(
-            "Начинаю суточную проверку OddsPortal. Ищу матчи на сегодня: %s",
+            "Начинаю проверку OddsPortal. Ищу матчи на сегодня: %s",
             target_date.strftime("%d.%m.%Y"),
         )
         try:
@@ -152,7 +152,7 @@ def scanner(db: Database, stop_event: threading.Event):
             )
         except Exception:
             logging.exception(
-                "Суточная проверка не завершилась. История базы сохранена."
+                "Проверка OddsPortal не завершилась. История базы сохранена."
             )
 
         next_run = next_daily_run(datetime.now(MOSCOW))
@@ -213,4 +213,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

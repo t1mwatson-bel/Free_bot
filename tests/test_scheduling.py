@@ -20,11 +20,11 @@ def test_next_run_is_005_when_before_005():
     assert next_daily_run(now) == datetime(2026, 12, 1, 0, 5, tzinfo=MOSCOW)
 
 
-def test_next_run_is_0900_after_005():
+def test_next_run_is_0205_after_005():
     now = datetime(2026, 12, 1, 0, 6, tzinfo=MOSCOW)
-    assert next_daily_run(now) == datetime(2026, 12, 1, 9, 0, tzinfo=MOSCOW)
+    assert next_daily_run(now) == datetime(2026, 12, 1, 2, 5, tzinfo=MOSCOW)
 
 
-def test_next_run_is_tomorrow_005_after_0900():
-    now = datetime(2026, 12, 1, 9, 1, tzinfo=MOSCOW)
+def test_next_run_is_tomorrow_005_after_2205():
+    now = datetime(2026, 12, 1, 22, 5, tzinfo=MOSCOW)
     assert next_daily_run(now) == datetime(2026, 12, 2, 0, 5, tzinfo=MOSCOW)

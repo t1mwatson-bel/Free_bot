@@ -249,7 +249,7 @@ class Database:
                 """
                 UPDATE signals
                 SET status = ?, final_score = ?, settled_at = ?
-                WHERE id = ? AND status = 'pending'
+                WHERE id = ? AND status IN ('pending', 'unverified')
                 """,
                 (status, final_score, stamp, signal_id),
             )
@@ -274,13 +274,14 @@ class Database:
                     SUM(CASE WHEN status = 'successful' THEN 1 ELSE 0 END) AS successful,
                     SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed,
                     SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending,
+                    SUM(CASE WHEN status = 'unverified' THEN 1 ELSE 0 END) AS unverified,
                     SUM(CASE WHEN status = 'suppressed' THEN 1 ELSE 0 END) AS suppressed
                 FROM signals {where}
                 """,
                 params,
             ).fetchone()
         data = dict(row)
-        for key in ("successful", "failed", "pending", "suppressed"):
+        for key in ("successful", "failed", "pending", "unverified", "suppressed"):
             data[key] = int(data[key] or 0)
         data["total"] = int(data["total"] or 0)
         completed = data["successful"] + data["failed"]

@@ -188,6 +188,9 @@ def deliver(db, bot, stop):
             break
 
 
+RESULT_WINDOW = timedelta(hours=48)
+
+
 def check(db, key, stop, now, last):
     by_day = defaultdict(list)
     with db.connect() as con:
@@ -198,8 +201,10 @@ def check(db, key, stop, now, last):
             AND telegram_chat_id IS NOT NULL""").fetchall()
     for row in rows:
         when = kickoff_moscow_datetime(row["kickoff_text"])
-        if not when:
-            logging.warning("Ruscore #%s: не распознано время начала", row["id"])
+        if not when or now >= when + RESULT_WINDOW:
+            reason = "invalid_kickoff" if not when else "expired"
+            if persist(db, row["id"], ("unverified", None, reason)):
+                logging.info("Результат #%s не подтверждён: %s", row["id"], reason)
         elif when <= now:
             when = minute(when)
             by_day[when.date()].append((when, row))
@@ -286,4 +291,3 @@ def run_results(db, token, stop):
         except Exception as exc:
             logging.error("Результаты: ошибка проверки %s", type(exc).__name__)
         stop.wait(1800)
-
