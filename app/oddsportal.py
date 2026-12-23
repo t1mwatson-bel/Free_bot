@@ -81,6 +81,22 @@ def _cells(row):
 RSC_ROW_START = re.compile(r'\["\$","div","\d+-\d+",')
 
 
+RSC_MARKET = re.compile(r'"outcomeLeft"\s*:\s*"([^"]*)"')
+
+
+def _rsc_rows(source, starts):
+    """The market label precedes its rows and must not leak into the previous row."""
+    market = ""
+    previous = 0
+    for index, start in enumerate(starts):
+        for heading in RSC_MARKET.finditer(source, previous, start):
+            market = heading.group(1).strip()
+        previous = start
+        end = starts[index + 1] if index + 1 < len(starts) else len(source)
+        following = RSC_MARKET.search(source, start, end)
+        yield start, market, source[start:following.start() if following else end]
+
+
 def _rsc_text_values(block):
     """Return user-visible string children from one serialized RSC component."""
     return re.findall(r'"children"\s*:\s*"([^"]*)"', block)
@@ -120,9 +136,9 @@ def parse_rsc_page(payload, page_url=BASE):
 
     links = set(re.findall(r'"href"\s*:\s*"[^"]*/football/h2h/[^"]*#([A-Za-z0-9_-]+):1X2;', source))
     logging.info("OddsPortal: ID матчей 1X2 в ответе: %s", ", ".join(sorted(links)) or "нет")
-    for row_index, row_start in enumerate(row_starts):
-        row_end = row_starts[row_index + 1] if row_index + 1 < len(row_starts) else len(source)
-        block = source[row_start:row_end]
+    for row_start, market, block in _rsc_rows(source, row_starts):
+        if market and market.upper() != "1X2":
+            continue
         if re.search(r"(?:1st|2nd)\s+Half|first\s+half|second\s+half", block, re.I):
             continue
 
@@ -139,10 +155,12 @@ def parse_rsc_page(payload, page_url=BASE):
             .replace(r"\u002F", "/")
             .replace(r"\/", "/")
         )
-        # In a single-column 1X2 row the URL suffix can be ;2 or ;3
-        # even when the visible outcome is 1. Never interpret X as a team.
+        # In the football feed ;2 is full time, ;3 and ;4 are halves.
+        # The visible column, not the period suffix, identifies the team.
+        if not re.search(r":1X2;[12](?:$|[;?&#])", href):
+            continue
         outcome_matches = list(re.finditer(r'\["\$","li","([12Xx])",\{', block))
-        if len(outcome_matches) == 1 and re.search(r":1X2;[123](?:$|[;?&#])", href):
+        if len(outcome_matches) == 1:
             side = outcome_matches[0].group(1)
             if side not in ("1", "2"):
                 continue
@@ -169,7 +187,6 @@ def parse_rsc_page(payload, page_url=BASE):
             "away": away_match.group(1).strip(),
             "kickoff": "",
             "league": _extract_league(block, source, row_start),
-            "url": match_url,
             "outcomes": {},
         })
         kickoff_match = re.search(r'"date"\s*:\s*"([^"]+)"', block)
@@ -210,12 +227,8 @@ def parse_rsc_page(payload, page_url=BASE):
                     if drop_match else None
                 ),
             }
-            existing = event["outcomes"].get(selection)
-            # Prefer the actual dropping row if the same side appears more than once.
-            if existing is None or (
-                existing["drop"] is None and parsed["drop"] is not None
-            ):
-                event["outcomes"][selection] = parsed
+            parsed["url"] = match_url
+            event["outcomes"].setdefault(selection, []).append(parsed)
             if drop_match:
                 outcomes_with_drop += 1
 
@@ -230,35 +243,35 @@ def parse_rsc_page(payload, page_url=BASE):
             events_with_both_sides += 1
 
         for selection in ("P1", "P2"):
-            selected = outcomes.get(selection)
-            if not selected or selected["drop"] is None:
-                continue
-            opponent = outcomes.get("P2" if selection == "P1" else "P1")
-            opponent_opening = opponent["previous"] if opponent else 0.0
-            if opponent_opening <= 0:
-                events_missing_opponent += 1
-
-            candidate = DropCandidate(
-                event_key=event_key_for_url(event["url"]),
-                home_team=event["home"],
-                away_team=event["away"],
-                league=event["league"],
-                kickoff_text=event["kickoff"],
-                selection=selection,
-                previous_odds=selected["previous"],
-                current_odds=selected["current"],
-                drop_percent=selected["drop"],
-                match_url=event["url"],
-                opponent_opening_odds=opponent_opening,
-            )
-            if keep_candidate(candidate):
-                result.append(candidate)
-            else:
+            opposite = outcomes.get("P2" if selection == "P1" else "P1", [])
+            opponent_opening = opposite[0]["previous"] if opposite else 0.0
+            # Apply the original filters before deduplicating repeated full-time rows.
+            for selected in outcomes.get(selection, []):
+                if selected["drop"] is None:
+                    continue
+                if opponent_opening <= 0:
+                    events_missing_opponent += 1
+                candidate = DropCandidate(
+                    event_key=event_key_for_url(selected["url"]),
+                    home_team=event["home"],
+                    away_team=event["away"],
+                    league=event["league"],
+                    kickoff_text=event["kickoff"],
+                    selection=selection,
+                    previous_odds=selected["previous"],
+                    current_odds=selected["current"],
+                    drop_percent=selected["drop"],
+                    match_url=selected["url"],
+                    opponent_opening_odds=opponent_opening,
+                )
+                if keep_candidate(candidate):
+                    result.append(candidate)
+                    break
                 filter_rejections += 1
                 logging.info("Фильтр отклонил %s — %s | %s | %.2f → %.2f | %.1f%% | %s",
                              candidate.home_team, candidate.away_team, selection,
                              candidate.previous_odds, candidate.current_odds,
-                             candidate.drop_percent, candidate.league)
+                                 candidate.drop_percent, candidate.league)
 
     if not result:
         logging.info(
@@ -496,4 +509,3 @@ def fetch_candidates(url):
             tail,
         )
     return candidates
-

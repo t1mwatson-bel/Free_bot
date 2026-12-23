@@ -121,3 +121,15 @@ class TestMayscor(TestCase):
             self.assertEqual(stats["successful"] + stats["failed"] + stats["pending"], 0)
             self.assertIsNone(db.get_signal(1)["final_score"])
             self.assertTrue(db.settle_signal(1, "failed", "0:0", "manual"))
+
+    def test_redditch_worcester_with_short_away_name(self):
+        when = datetime(2026, 12, 21, 22, 45, tzinfo=MOSCOW)
+        archive = Archive(NOW, self.stop)
+        archive.days[when.date()] = [
+            dict(GAME, id="example", time=str(int(when.timestamp())), endTime="",
+                 commandA_name="Рэддитч", commandB_name="Уорчестер")]
+        archive.days[NOW.date()] = []
+        signal = dict(home_team="Redditch", away_team="Worcester")
+        self.assertIsNotNone(archive.lookup(when, signal)[0])
+        self.assertIsNone(archive.lookup(when, dict(signal, away_team="Worcester U21"))[0])
+        self.assertIsNone(archive.lookup(when + timedelta(minutes=1), signal)[0])

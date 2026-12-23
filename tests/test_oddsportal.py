@@ -182,10 +182,10 @@ def test_single_column_1x2_uses_visible_side_even_when_link_disagrees():
       ["$","li","bookies",{}]
     ]}]
     """
-    for suffix in ("2", "3"):
-        payload = row.replace("1X2;2", "1X2;" + suffix)
-        result, = parse_rsc_page(payload)
-        assert (result.selection, result.target_team) == ("P1", "Sivasspor")
+    result, = parse_rsc_page(row)
+    assert (result.selection, result.target_team) == ("P1", "Sivasspor")
+    for suffix in ("3", "4"):
+        assert not parse_rsc_page(row.replace("1X2;2", "1X2;" + suffix))
     assert not parse_rsc_page(row.replace('"li","1"', '"li","X"'))
     assert not parse_rsc_page(row.replace("-40%", "-29%"))
     away, = parse_rsc_page(row.replace('"li","1"', '"li","2"').replace("1X2;2", "1X2;1"))
@@ -206,3 +206,38 @@ def test_persiku_in_second_row_does_not_merge_with_first_match():
     result, = parse_rsc_page(first + row)
     assert (result.target_team, result.selection, result.drop_percent) == ("Persiku Kudus", "P1", -52)
     assert result.current_odds == 3.63
+
+
+def test_full_match_has_its_own_preceding_header_and_not_next_half_header():
+    full = """
+    {"outcomeLeft":"1X2","outcomes":["1","Best Current Odds"]}
+    ["$","div","0-0",{"children":[
+      ["$","a",null,{"href":"/football/h2h/samsunspor-pSc6z7bf/sivasspor-OvblvwLr/#l2oDph9L:1X2;2",
+       "homeParticipant":"Sivasspor","awayParticipant":"Samsunspor","date":"datet t1798027200-5-1-0-0"}],
+      ["$","li","1",{"children":[{"children":"-44%"},{"children":"39.84"},{"children":"22.31"}]}],
+      ["$","li","bookies",{}]
+    ]}]
+    """
+    half = (full.replace('"1X2"', '"1X2, 1st Half"').replace("1X2;2", "1X2;3")
+            .replace("-44%", "-30%").replace("39.84", "20.03").replace("22.31", "14.05"))
+    for data in (full + half, half + full, full + half + full):
+        result, = parse_rsc_page(data)
+        assert (result.target_team, result.drop_percent, result.previous_odds) == ("Sivasspor", -44, 39.84)
+        assert result.match_url.endswith(":1X2;2")
+    assert not parse_rsc_page(half.replace("-30%", "-52%"))
+    assert not parse_rsc_page(half.replace("1st Half", "2nd Half").replace("-30%", "-52%"))
+    assert not parse_rsc_page(half.replace("1X2;3", "1X2;2").replace("-30%", "-52%"))
+
+
+def test_repeated_full_time_row_does_not_hide_qualifying_drop():
+    row = """
+    ["$","div","0-0",{"children":[
+      ["$","a",null,{"href":"/football/h2h/one/two/#match:1X2;2",
+        "homeParticipant":"One","awayParticipant":"Two"}],
+      ["$","li","1",{"children":[{"children":"-44%"},{"children":"10.00"},{"children":"5.60"}]}]
+    ]}]
+    """
+    small = row.replace("-44%", "-30%").replace("5.60", "7.00")
+    for data in (small + row, row + small):
+        result, = parse_rsc_page(data)
+        assert (result.drop_percent, result.current_odds) == (-44, 5.60)

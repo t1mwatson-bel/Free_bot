@@ -20,7 +20,7 @@ ALIASES = {
     "debibi utd": "debibi",
     "al shamal": "shamal", "umm salal sc": "umm salal",
     "redditch utd": "redditch",
-    "uorchester": "worcester city",
+    "uorchester": "worcester city", "worcester": "worcester city",
     "khoangan zyalay": "gia lai", "hoang anh gia lai": "gia lai",
     "khonlin khatin": "hong linh ha tinh", "khonglin khatin": "hong linh ha tinh",
 }
