@@ -139,9 +139,18 @@ def parse_rsc_page(payload, page_url=BASE):
             .replace(r"\u002F", "/")
             .replace(r"\/", "/")
         )
-        selection = _selection_from_href(href)
-        if selection is None:
-            continue
+        # In a single-column 1X2 row the URL suffix can be ;2 or ;3
+        # even when the visible outcome is 1. Never interpret X as a team.
+        outcome_matches = list(re.finditer(r'\["\$","li","([12Xx])",\{', block))
+        if len(outcome_matches) == 1 and re.search(r":1X2;[123](?:$|[;?&#])", href):
+            side = outcome_matches[0].group(1)
+            if side not in ("1", "2"):
+                continue
+            selection = "P" + side
+        else:
+            selection = _selection_from_href(href)
+            if selection is None:
+                continue
         match_url = urljoin(page_url, href)
         event_key = hashlib.sha256(
             match_url.split("#", 1)[0].encode("utf-8")
@@ -167,7 +176,6 @@ def parse_rsc_page(payload, page_url=BASE):
         if not event["league"]:
             event["league"] = _extract_league(block, source, row_start)
 
-        outcome_matches = list(re.finditer(r'\["\$","li","([12])",\{', block))
         for outcome_index, outcome_match in enumerate(outcome_matches):
             outcome_start = outcome_match.start()
             possible_ends = [
@@ -189,7 +197,7 @@ def parse_rsc_page(payload, page_url=BASE):
 
             outcomes_with_odds += 1
             drop_match = DROP.search(outcome)
-            # The URL fragment is the source of truth for the selected team.
+            # In multi-column rows only accept the selected side.
             if outcome_match.group(1) != ("1" if selection == "P1" else "2"):
                 continue
             parsed = {
@@ -478,3 +486,4 @@ def fetch_candidates(url):
             tail,
         )
     return candidates
+

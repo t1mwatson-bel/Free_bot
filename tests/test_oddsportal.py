@@ -167,3 +167,22 @@ def test_rsc_parser_excludes_womens_competitions():
     ]}]
     '''
     assert parse_rsc_page(payload, "https://www.oddsportal.com/dropping-odds/") == []
+
+
+def test_single_column_1x2_uses_visible_side_even_when_link_disagrees():
+    row = """
+    ["$","div","0-0",{"children":[
+      ["$","a",null,{"href":"/football/h2h/samsunspor-pSc6z7bf/sivasspor-OvblvwLr/#l2oDph9L:1X2;2",
+        "date":"datet t1798027200-5-1-0-0","homeParticipant":"Sivasspor","awayParticipant":"Samsunspor"}],
+      ["$","li","1",{"children":[{"children":"-40%"},{"children":"39.84"},{"children":"23.72"}]}],
+      ["$","li","bookies",{}]
+    ]}]
+    """
+    for suffix in ("2", "3"):
+        payload = row.replace("1X2;2", "1X2;" + suffix)
+        result, = parse_rsc_page(payload)
+        assert (result.selection, result.target_team) == ("P1", "Sivasspor")
+    assert not parse_rsc_page(row.replace('"li","1"', '"li","X"'))
+    assert not parse_rsc_page(row.replace("-40%", "-29%"))
+    away, = parse_rsc_page(row.replace('"li","1"', '"li","2"').replace("1X2;2", "1X2;1"))
+    assert (away.selection, away.target_team) == ("P2", "Samsunspor")
