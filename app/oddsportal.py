@@ -2,7 +2,7 @@
 import hashlib
 import logging
 import re
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import requests
 from bs4 import BeautifulSoup
@@ -362,7 +362,11 @@ def parse_page(html, page_url=BASE):
 
 
 def _full_page_url(url):
-    """Keep the supplied URL intact: _rsc identifies the requested Next.js RSC payload."""
+    """Migrate the previous BotHost default without dropping RSC query parameters."""
+    parts = urlsplit(url)
+    if (parts.hostname in {"www.oddsportal.com", "oddsportal.com"}
+            and parts.path.rstrip("/") == "/dropping-odds/3/2/1/overall"):
+        return parts._replace(path="/dropping-odds/3/2/1/football/").geturl()
     return url
 
 

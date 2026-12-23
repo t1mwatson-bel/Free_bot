@@ -39,7 +39,11 @@ def test_html_parser_does_not_require_a_favorite_price_or_ratio_cutoff():
 
 def test_full_page_url_preserves_next_rsc_transport_parameter():
     url = "https://www.oddsportal.com/dropping-odds/3/2/1/overall/?_rsc=abc123&lang=en"
-    assert _full_page_url(url) == url
+    football = url.replace("/overall/", "/football/")
+    assert _full_page_url(url) == football
+    assert _full_page_url(football) == football
+    custom = url.replace("/3/2/1/", "/1/2/1/")
+    assert _full_page_url(custom) == custom
 
 
 def test_numeric_patterns_parse_odds_and_drop_percentages():

@@ -9,7 +9,7 @@ BOOKMAKER_BASE_URL = os.getenv("BOOKMAKER_BASE_URL", "https://bqb2ujb4wu14.top")
 
 ODDSPORTAL_URL = os.getenv(
     "ODDSPORTAL_URL",
-    "https://www.oddsportal.com/dropping-odds/3/2/1/overall/?_rsc=oyGDnp_9Gc1-w1Po",
+    "https://www.oddsportal.com/dropping-odds/3/2/1/football/?_rsc=oyGDnp_9Gc1-w1Po",
 )
 SCAN_INTERVAL_SECONDS = max(30, int(os.getenv("SCAN_INTERVAL_SECONDS", "180")))
 
