@@ -54,12 +54,20 @@ def scanner(db: Database, stop_event: threading.Event):
             ]
             excluded = len(candidates) - len(today_candidates)
 
+            for candidate in candidates:
+                logging.info("Кандидат %s — %s | %s | дата МСК: %s",
+                             candidate.home_team, candidate.away_team, candidate.selection,
+                             kickoff_moscow_date(candidate.kickoff_text))
+
             stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
             new_signals = 0
 
             for candidate in today_candidates:
                 db.save_snapshot(candidate, stamp)
-                if db.create_signal(candidate, stamp) is not None:
+                signal_id = db.create_signal(candidate, stamp)
+                logging.info("Прогноз %s — %s | %s", candidate.home_team, candidate.away_team,
+                             f"новый #{signal_id}" if signal_id is not None else "уже в базе")
+                if signal_id is not None:
                     new_signals += 1
 
             logging.info(

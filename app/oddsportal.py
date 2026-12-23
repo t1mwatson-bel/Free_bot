@@ -77,10 +77,8 @@ def _cells(row):
 
 
 # Next.js Flight serializes the visible dropping-odds rows as component arrays.
-# Each event row starts with a keyed div ("0-0") and contains its own event link,
-# participant names, and outcome <li> blocks ("1", "2", or "X").
-RSC_ROW_START = '["$","div","0-0",'
-RSC_ROW_END = re.compile(r'\["\$","div","0-0",')
+# Adjacent events may have different numeric row keys. Keep their odds separate.
+RSC_ROW_START = re.compile(r'\["\$","div","\d+-\d+",')
 
 
 def _rsc_text_values(block):
@@ -113,13 +111,15 @@ def _extract_league(block, source, row_start):
 def parse_rsc_page(payload, page_url=BASE):
     """Parse dropping outcomes and retain the opposite side's opening price."""
     source = payload or ""
-    row_starts = [match.start() for match in RSC_ROW_END.finditer(source)]
+    row_starts = [match.start() for match in RSC_ROW_START.finditer(source)]
     events = {}
     rows_with_href = 0
     rows_with_teams = 0
     outcomes_with_odds = 0
     outcomes_with_drop = 0
 
+    links = set(re.findall(r'"href"\s*:\s*"[^"]*/football/h2h/[^"]*#([A-Za-z0-9_-]+):1X2;', source))
+    logging.info("OddsPortal: ID матчей 1X2 в ответе: %s", ", ".join(sorted(links)) or "нет")
     for row_index, row_start in enumerate(row_starts):
         row_end = row_starts[row_index + 1] if row_index + 1 < len(row_starts) else len(source)
         block = source[row_start:row_end]
@@ -162,6 +162,8 @@ def parse_rsc_page(payload, page_url=BASE):
             continue
         rows_with_teams += 1
 
+        logging.info("OddsPortal: %s — %s | %s | проценты в строке: %s",
+                     home_match.group(1), away_match.group(1), selection, DROP.findall(block)[:4])
         event = events.setdefault(event_key, {
             "home": home_match.group(1).strip(),
             "away": away_match.group(1).strip(),
@@ -253,6 +255,10 @@ def parse_rsc_page(payload, page_url=BASE):
                 result.append(candidate)
             else:
                 filter_rejections += 1
+                logging.info("Фильтр отклонил %s — %s | %s | %.2f → %.2f | %.1f%% | %s",
+                             candidate.home_team, candidate.away_team, selection,
+                             candidate.previous_odds, candidate.current_odds,
+                             candidate.drop_percent, candidate.league)
 
     if not result:
         logging.info(

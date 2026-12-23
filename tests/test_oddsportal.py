@@ -186,3 +186,19 @@ def test_single_column_1x2_uses_visible_side_even_when_link_disagrees():
     assert not parse_rsc_page(row.replace("-40%", "-29%"))
     away, = parse_rsc_page(row.replace('"li","1"', '"li","2"').replace("1X2;2", "1X2;1"))
     assert (away.selection, away.target_team) == ("P2", "Samsunspor")
+
+
+def test_persiku_in_second_row_does_not_merge_with_first_match():
+    row = """
+    ["$","div","0-1",{"children":[
+      ["$","a",null,{"href":"/football/h2h/persikad-depok-AmIUX7TN/persiku-kudus-2akNiwpO/#rwIQYdyH:1X2;2",
+       "homeParticipant":"Persiku Kudus","awayParticipant":"Persikad Depok","date":"datet t1798023600-5-1-0-0"}],
+      ["$","li","1",{"children":[{"children":"-52%"},{"children":"7.59"},{"children":"3.63"}]}],
+      ["$","li","bookies",{}]
+    ]}]
+    """
+    first = (row.replace("0-1", "0-0", 1).replace("persiku-kudus", "another")
+             .replace("Persiku Kudus", "Another FC").replace("-52%", "-24%"))
+    result, = parse_rsc_page(first + row)
+    assert (result.target_team, result.selection, result.drop_percent) == ("Persiku Kudus", "P1", -52)
+    assert result.current_odds == 3.63
